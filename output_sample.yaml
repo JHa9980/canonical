@@ -1,0 +1,264 @@
+consistency:
+  status: INCONSISTENT
+  diffs:
+  - field: pH
+    values:
+      lemon_product_base.docx: null
+      lemon_ingredients.pptx: 2.1 ~ 2.4
+      lemon_spec.xlsx: 2.8
+      derived: null
+    unit_mismatch: false
+    suggested_value: 2.1 ~ 2.4
+    rationale: Chose majority/most frequent value across sources.
+canonical:
+  product_id: null
+  schema_version: v1
+  fields:
+    에너지_kcal: 34
+    총호기성생균수:
+      측정값: 10
+      단위: CFU/mL
+      규격상한: 100
+    원재료명_목록:
+    - 정제수
+    - 백설탕
+    - 레몬농축액
+    - 구연산
+    - 이산화탄소
+    원료규격_테이블:
+      원료규격서목록: null
+      규격: null
+      CAS_NO: null
+      GMO: null
+      Halal: null
+      Kosher: null
+      중금속: null
+    유통기한: '2026-01-01'
+    제조일자: '2025-01-01'
+    지방_g: 0
+    포화지방_g: 0
+    Brix: 8.5
+    단백질_g: 0
+    원료규격서목록:
+    - 규격:
+        원료코드_내부: ING-002
+        원료표준명_영문: Sugar
+        CAS_NO: 57-50-1
+        GMO: false
+        Halal: true
+        Kosher: true
+        중금속:
+          납_Pb_mg_per_kg_max: 0.1
+          카드뮴_Cd_mg_per_kg_max: 0.05
+          비소_As_mg_per_kg_max: 0.1
+          수은_Hg_mg_per_kg_max: 0.01
+    - 규격:
+        원료코드_내부: ING-004
+        원료표준명_영문: Citric acid
+        CAS_NO: 77-92-9
+        GMO: false
+        Halal: true
+        Kosher: true
+        중금속:
+          납_Pb_mg_per_kg_max: 0.5
+          수은_Hg_mg_per_kg_max: 1.0
+    - 규격:
+        원료코드_내부: ING-005
+        원료표준명_영문: Carbon dioxide
+        CAS_NO: 124-38-9
+        GMO: false
+        Halal: null
+        Kosher: null
+        중금속: null
+    가공보조제여부: false
+    1회제공량: 100mL
+    당류_g: 7.8
+    탄수화물_g: 8.0
+    효모곰팡이:
+      측정값: <10
+      단위: CFU/mL
+      규격상한: 10
+    value:
+    - 원재료명_목록: Sugar
+      알레르기: null
+      원산지: null
+      기준배치량_kg: null
+      배합표: null
+      원료기능: null
+      희석비율: null
+      가공보조제여부: null
+    - 원재료명_목록: Citric acid
+      알레르기: null
+      원산지: null
+      기준배치량_kg: null
+      배합표: null
+      원료기능: null
+      희석비율: null
+      가공보조제여부: null
+    - 원재료명_목록: Carbon dioxide
+      알레르기: null
+      원산지: null
+      기준배치량_kg: null
+      배합표: null
+      원료기능: null
+      희석비율: null
+      가공보조제여부: null
+    에너지_kj: 142
+    제품명_영문: Lemon Sparkling Drink
+    배치번호: L250101A-EU
+    나트륨_mg: 10
+  provenance:
+    에너지_kcal:
+    - lemon_spec.xlsx:영양성분_분석결과
+    - lemon_spec.xlsx:영양성분표_의무항목
+    총호기성생균수:
+    - lemon_spec.xlsx:미생물
+    원재료명_목록:
+    - lemon_product_base.docx:paragraph_6
+    - lemon_product_base.docx:paragraph_27
+    - lemon_product_base.docx:paragraph_45
+    - lemon_product_base.docx:paragraph_13
+    - lemon_product_base.docx:paragraph_17
+    - lemon_product_base.docx:paragraph_28
+    - lemon_product_base.docx:paragraph_29
+    - lemon_product_base.docx:paragraph_39
+    - lemon_product_base.docx:paragraph_40
+    - lemon_product_base.docx:paragraph_51
+    - lemon_product_base.docx:paragraph_52
+    - lemon_product_base.docx:paragraph_62
+    원료규격_테이블:
+    - lemon_product_base.docx:paragraph_1
+    - lemon_product_base.docx:paragraph_3
+    유통기한:
+    - lemon_spec.xlsx:제품COA
+    - lemon_spec.xlsx:제품규격서
+    제조일자:
+    - lemon_spec.xlsx:제품COA
+    - lemon_spec.xlsx:제품규격서
+    지방_g:
+    - lemon_spec.xlsx:영양성분_분석결과
+    - lemon_spec.xlsx:영양성분표_의무항목
+    포화지방_g:
+    - lemon_spec.xlsx:영양성분_분석결과
+    - lemon_spec.xlsx:영양성분표_의무항목
+    Brix:
+    - lemon_spec.xlsx:제품COA
+    단백질_g:
+    - lemon_spec.xlsx:영양성분_분석결과
+    - lemon_spec.xlsx:영양성분표_의무항목
+    원료규격서목록:
+    - lemon_ingredients.pptx:slide1_shape1_text
+    - lemon_ingredients.pptx:slide1_shape2_text
+    가공보조제여부:
+    - lemon_product_base.docx:paragraph_6
+    - lemon_product_base.docx:paragraph_27
+    - lemon_product_base.docx:paragraph_45
+    - lemon_product_base.docx:paragraph_13
+    - lemon_product_base.docx:paragraph_17
+    - lemon_product_base.docx:paragraph_28
+    - lemon_product_base.docx:paragraph_29
+    - lemon_product_base.docx:paragraph_39
+    - lemon_product_base.docx:paragraph_40
+    - lemon_product_base.docx:paragraph_51
+    - lemon_product_base.docx:paragraph_52
+    - lemon_product_base.docx:paragraph_62
+    1회제공량:
+    - lemon_spec.xlsx:영양성분_분석결과
+    - lemon_spec.xlsx:영양성분표_의무항목
+    당류_g:
+    - lemon_spec.xlsx:영양성분_분석결과
+    - lemon_spec.xlsx:영양성분표_의무항목
+    탄수화물_g:
+    - lemon_spec.xlsx:영양성분_분석결과
+    - lemon_spec.xlsx:영양성분표_의무항목
+    효모곰팡이:
+    - lemon_spec.xlsx:미생물
+    value:
+    - lemon_ingredients.pptx:slide1_shape2_text
+    에너지_kj:
+    - lemon_spec.xlsx:영양성분_분석결과
+    - lemon_spec.xlsx:영양성분표_의무항목
+    제품명_영문:
+    - lemon_spec.xlsx:제품COA
+    - lemon_spec.xlsx:제품규격서
+    배치번호:
+    - lemon_spec.xlsx:제품COA
+    - lemon_spec.xlsx:제품규격서
+    나트륨_mg:
+    - lemon_spec.xlsx:영양성분_분석결과
+    - lemon_spec.xlsx:영양성분표_의무항목
+  resolution_policy: single_or_consensus
+report_text: 'Consistency status: INCONSISTENT
+
+  Inconsistencies:
+
+  - pH: {"lemon_product_base.docx": null, "lemon_ingredients.pptx": "2.1 ~ 2.4", "lemon_spec.xlsx":
+  2.8, "derived": null} -> suggested 2.1 ~ 2.4 (Chose majority/most frequent value
+  across sources.)
+
+
+  Canonical record:
+
+  - 에너지_kcal: 34 [from: lemon_spec.xlsx:영양성분_분석결과, lemon_spec.xlsx:영양성분표_의무항목]
+
+  - 총호기성생균수: {''측정값'': 10, ''단위'': ''CFU/mL'', ''규격상한'': 100} [from: lemon_spec.xlsx:미생물]
+
+  - 원재료명_목록: [''정제수'', ''백설탕'', ''레몬농축액'', ''구연산'', ''이산화탄소''] [from: lemon_product_base.docx:paragraph_6,
+  lemon_product_base.docx:paragraph_27, lemon_product_base.docx:paragraph_45, lemon_product_base.docx:paragraph_13,
+  lemon_product_base.docx:paragraph_17, lemon_product_base.docx:paragraph_28, lemon_product_base.docx:paragraph_29,
+  lemon_product_base.docx:paragraph_39, lemon_product_base.docx:paragraph_40, lemon_product_base.docx:paragraph_51,
+  lemon_product_base.docx:paragraph_52, lemon_product_base.docx:paragraph_62]
+
+  - 원료규격_테이블: {''원료규격서목록'': None, ''규격'': None, ''CAS_NO'': None, ''GMO'': None, ''Halal'':
+  None, ''Kosher'': None, ''중금속'': None} [from: lemon_product_base.docx:paragraph_1,
+  lemon_product_base.docx:paragraph_3]
+
+  - 유통기한: 2026-01-01 [from: lemon_spec.xlsx:제품COA, lemon_spec.xlsx:제품규격서]
+
+  - 제조일자: 2025-01-01 [from: lemon_spec.xlsx:제품COA, lemon_spec.xlsx:제품규격서]
+
+  - 지방_g: 0 [from: lemon_spec.xlsx:영양성분_분석결과, lemon_spec.xlsx:영양성분표_의무항목]
+
+  - 포화지방_g: 0 [from: lemon_spec.xlsx:영양성분_분석결과, lemon_spec.xlsx:영양성분표_의무항목]
+
+  - Brix: 8.5 [from: lemon_spec.xlsx:제품COA]
+
+  - 단백질_g: 0 [from: lemon_spec.xlsx:영양성분_분석결과, lemon_spec.xlsx:영양성분표_의무항목]
+
+  - 원료규격서목록: [{''규격'': {''원료코드_내부'': ''ING-002'', ''원료표준명_영문'': ''Sugar'', ''CAS_NO'':
+  ''57-50-1'', ''GMO'': False, ''Halal'': True, ''Kosher'': True, ''중금속'': {''납_Pb_mg_per_kg_max'':
+  0.1, ''카드뮴_Cd_mg_per_kg_max'': 0.05, ''비소_As_mg_per_kg_max'': 0.1, ''수은_Hg_mg_per_kg_max'':
+  0.01}}}, {''규격'': {''원료코드_내부'': ''ING-004'', ''원료표준명_영문'': ''Citric acid'', ''CAS_NO'':
+  ''77-92-9'', ''GMO'': False, ''Halal'': True, ''Kosher'': True, ''중금속'': {''납_Pb_mg_per_kg_max'':
+  0.5, ''수은_Hg_mg_per_kg_max'': 1.0}}}, {''규격'': {''원료코드_내부'': ''ING-005'', ''원료표준명_영문'':
+  ''Carbon dioxide'', ''CAS_NO'': ''124-38-9'', ''GMO'': False, ''Halal'': None, ''Kosher'':
+  None, ''중금속'': None}}] [from: lemon_ingredients.pptx:slide1_shape1_text, lemon_ingredients.pptx:slide1_shape2_text]
+
+  - 가공보조제여부: False [from: lemon_product_base.docx:paragraph_6, lemon_product_base.docx:paragraph_27,
+  lemon_product_base.docx:paragraph_45, lemon_product_base.docx:paragraph_13, lemon_product_base.docx:paragraph_17,
+  lemon_product_base.docx:paragraph_28, lemon_product_base.docx:paragraph_29, lemon_product_base.docx:paragraph_39,
+  lemon_product_base.docx:paragraph_40, lemon_product_base.docx:paragraph_51, lemon_product_base.docx:paragraph_52,
+  lemon_product_base.docx:paragraph_62]
+
+  - 1회제공량: 100mL [from: lemon_spec.xlsx:영양성분_분석결과, lemon_spec.xlsx:영양성분표_의무항목]
+
+  - 당류_g: 7.8 [from: lemon_spec.xlsx:영양성분_분석결과, lemon_spec.xlsx:영양성분표_의무항목]
+
+  - 탄수화물_g: 8.0 [from: lemon_spec.xlsx:영양성분_분석결과, lemon_spec.xlsx:영양성분표_의무항목]
+
+  - 효모곰팡이: {''측정값'': ''<10'', ''단위'': ''CFU/mL'', ''규격상한'': 10} [from: lemon_spec.xlsx:미생물]
+
+  - value: [{''원재료명_목록'': ''Sugar'', ''알레르기'': None, ''원산지'': None, ''기준배치량_kg'':
+  None, ''배합표'': None, ''원료기능'': None, ''희석비율'': None, ''가공보조제여부'': None}, {''원재료명_목록'':
+  ''Citric acid'', ''알레르기'': None, ''원산지'': None, ''기준배치량_kg'': None, ''배합표'': None,
+  ''원료기능'': None, ''희석비율'': None, ''가공보조제여부'': None}, {''원재료명_목록'': ''Carbon dioxide'',
+  ''알레르기'': None, ''원산지'': None, ''기준배치량_kg'': None, ''배합표'': None, ''원료기능'': None,
+  ''희석비율'': None, ''가공보조제여부'': None}] [from: lemon_ingredients.pptx:slide1_shape2_text]
+
+  - 에너지_kj: 142 [from: lemon_spec.xlsx:영양성분_분석결과, lemon_spec.xlsx:영양성분표_의무항목]
+
+  - 제품명_영문: Lemon Sparkling Drink [from: lemon_spec.xlsx:제품COA, lemon_spec.xlsx:제품규격서]
+
+  - 배치번호: L250101A-EU [from: lemon_spec.xlsx:제품COA, lemon_spec.xlsx:제품규격서]
+
+  - 나트륨_mg: 10 [from: lemon_spec.xlsx:영양성분_분석결과, lemon_spec.xlsx:영양성분표_의무항목]'
