@@ -1,0 +1,132 @@
+# 캔 라벨 변환 AI 프로그램용 섹션 정의 (한국어)
+
+제품기본정보:
+  schema_version: v1
+  fields:
+    제품명_국문: null
+    제품명_영문: null
+    제품코드: null
+    브랜드: null
+    배치번호: null
+    제조일자: null
+    유통기한: null
+    제품분류_대분류: null
+    제품분류_소분류: null
+    제조국가: null
+  field_hints:
+    제품명_국문: ["제품명", "품명", "제품명_내부", "제품명(국문)", "제품명(한국어)"]
+    제품명_영문: ["제품명(영문)", "제품명_EU표기", "영문표기", "Product name"]
+    제품코드: ["제품코드", "모델명", "Product code"]
+    브랜드: ["브랜드", "상표", "Brand"]
+    배치번호: ["배치", "LOT", "로트"]
+    제조일자: ["제조일자", "제조일", "제조일자(YYYYMMDD)", "Manufacture date"]
+    유통기한: ["유통기한", "소비기한", "품질유지기한", "Expiry"]
+    제품분류_대분류: ["제품분류_대분류", "대분류"]
+    제품분류_소분류: ["제품분류_소분류", "소분류"]
+    제조국가: ["제조국가", "원산지", "Country"]
+
+원재료정보:
+  schema_version: v1
+  fields:
+    원재료명_목록: null
+    알레르기: null
+    원산지: null
+    기준배치량_kg: null
+    배합표: null
+    원료기능: null
+    희석비율: null
+    가공보조제여부: null
+  field_hints:
+    원재료명_목록: ["원재료명", "성분", "Ingredients", "ingredient list"]
+    알레르기: ["알레르기", "알레르겐"]
+    원산지: ["원산지", "원재료 원산지"]
+    기준배치량_kg: ["기준배치량", "총배치량"]
+    배합표: ["배합표", "원료목록", "배합비율"]
+    원료기능: ["기능", "용도"]
+    희석비율: ["희석비율", "dilution"]
+    가공보조제여부: ["가공보조제여부", "processing_aid"]
+
+원료규격서:
+  schema_version: v1
+  fields:
+    원료규격_테이블: null
+  field_hints:
+    원료규격_테이블: ["원료규격서목록", "규격", "CAS_NO", "GMO", "Halal", "Kosher", "중금속"]
+
+일반분석:
+  schema_version: v1
+  fields:
+    수분: null
+    회분: null
+    외관: null
+    pH: null
+    Brix: null
+    일반시험: null
+  field_hints:
+    수분: ["수분", "Moisture"]
+    회분: ["회분", "Ash"]
+    외관: ["외관", "Appearance"]
+    pH: ["pH"]
+    Brix: ["Brix", "°Bx"]
+    일반시험: ["일반분석", "pH", "Brix"]
+
+미생물:
+  schema_version: v1
+  fields:
+    총호기성생균수: null
+    대장균군: null
+    효모곰팡이: null
+  field_hints:
+    총호기성생균수: ["총호기성생균수", "TPC"]
+    대장균군: ["대장균군", "Coliform"]
+    효모곰팡이: ["효모", "곰팡이", "Yeast & Mold"]
+
+영양성분:
+  schema_version: v1
+  fields:
+    에너지_kj: null
+    에너지_kcal: null
+    단백질_g: null
+    지방_g: null
+    포화지방_g: null
+    탄수화물_g: null
+    당류_g: null
+    나트륨_mg: null
+    식이섬유_g: null
+    1회제공량: null
+    추가영양성분: null
+  field_hints:
+    에너지_kj: ["에너지(kJ)", "Energy(kJ)"]
+    에너지_kcal: ["열량", "에너지(kcal)"]
+    단백질_g: ["단백질(g)"]
+    지방_g: ["지방(g)"]
+    포화지방_g: ["포화지방", "Saturated fat"]
+    탄수화물_g: ["탄수화물(g)"]
+    당류_g: ["당류", "Sugars"]
+    나트륨_mg: ["나트륨(mg)"]
+    식이섬유_g: ["식이섬유", "Dietary fiber"]
+    1회제공량: ["1회 제공량", "Serving size"]
+    추가영양성분: ["추가영양성분", "vitamins_minerals", "polyols", "starch", "fibre", "polyunsaturates", "mono_unsaturates"]
+
+제품표기:
+  schema_version: v1
+  fields:
+    포장: null
+    보관방법: null
+    유통기한_표기: null
+    내용량_값: null
+    내용량_단위: null
+    내용량_표기: null
+    1회제공량_값: null
+    1회제공량_단위: null
+    영양성분_표시기준: null
+  field_hints:
+    포장: ["포장", "포장재질", "포장형태"]
+    보관방법: ["보관방법", "저장조건"]
+    유통기한_표기: ["유통기한 표기", "보관기간", "Shelf life"]
+    내용량_값: ["내용량", "총용량", "Net content"]
+    내용량_단위: ["mL", "g", "L"]
+    내용량_표기: ["내용량 표기"]
+    1회제공량_값: ["기준섭취량", "Serving size"]
+    1회제공량_단위: ["mL", "g"]
+    영양성분_표시기준: ["영양성분_단위기준", "영양성분 기준"]
