@@ -162,7 +162,6 @@ def run_pipeline(
     )
 
     text_report = reporting.render_text_report(consistency_result, canonical)
-    tagged_fields = reporting.tag_canonical_fields(canonical)
 
     return {
         "raw_blocks": extracted["raw_blocks"],
@@ -171,7 +170,6 @@ def run_pipeline(
         "consistency": consistency_result,
         "canonical": canonical,
         "report_text": text_report,
-        "tagged_fields": tagged_fields,
         "report_prompt": reporting.build_llm_report_prompt(consistency_result, canonical),
     }
 

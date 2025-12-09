@@ -16,6 +16,8 @@ from .pipeline import (
     apply_field_mapping,
 )
 from .structuring import load_section_schemas
+from . import reporting
+import json
 
 load_dotenv()
 client = OpenAI(api_key=os.getenv("OPENAI_API_KEY"))
@@ -126,10 +128,13 @@ def api_canonical(req: ConsistencyRequest):
     )
 
     canonical = merge_canonical(merged_records, provenance_map=merged_prov, tolerance=req.tolerance, priority=req.priority)
+    # LLM 기반 태그 부여
+    field_tags = _llm_tag_fields(canonical.fields, gpt_json)
     return {
         "mapping": mapping_filtered,
         "consistency": consistency.model_dump(),
         "canonical": canonical.model_dump(),
+        "field_tags": field_tags,
     }
 
 
@@ -230,6 +235,102 @@ def _merge_consistency(*results):
     from .models import ConsistencyResult
 
     return ConsistencyResult(status=status, diffs=merged_diffs)
+
+
+def _llm_tag_fields(fields: dict, llm_fn) -> dict:
+    """
+    Use LLM to suggest tags for each canonical field (restricted to allowed tags).
+    If value is list-of-dict, tag per-row by identifier when available.
+    """
+    def _effective(v):
+        if v is None:
+            return False
+        if isinstance(v, (list, dict)) and len(v) == 0:
+            return False
+        return True
+
+    fields = {k: v for k, v in fields.items() if _effective(v)}
+    if not fields:
+        return {}
+    allowed_tags = ["일반 정보", "영양·단위", "알레르겐", "첨가물·코드", "표기·기한", "원산지·공장"]
+    # split into simple fields vs list-of-dict fields
+    simple_fields = {k: v for k, v in fields.items() if not (isinstance(v, list) and all(isinstance(x, dict) for x in v))}
+    row_fields = {k: v for k, v in fields.items() if isinstance(v, list) and all(isinstance(x, dict) for x in v)}
+
+    tagged = {}
+
+    # simple field tagging
+    if simple_fields:
+        prompt = (
+            "You are tagging food label fields for compliance. "
+            f"Allowed tags (only use these): {', '.join(allowed_tags)}. "
+            "For each field, return an array of tags from the allowed list. "
+            "Respond strictly as JSON object: {field: [tags...]}. "
+            "Fields:\n"
+            f"{json.dumps(simple_fields, ensure_ascii=False, indent=2)}"
+        )
+        try:
+            resp = llm_fn(prompt)
+            data = json.loads(resp)
+            if isinstance(data, dict):
+                for k, v in data.items():
+                    if isinstance(v, list):
+                        tags = [t for i, t in enumerate(v) if isinstance(t, str) and t in allowed_tags and t not in v[:i]]
+                        tagged[k] = tags
+        except Exception:
+            pass
+
+    # row-level tagging for list-of-dict fields
+    for field, rows in row_fields.items():
+        prompt = (
+            "You are tagging ingredient/spec rows for compliance. "
+            f"Allowed tags (only use these): {', '.join(allowed_tags)}. "
+            "For each row, return an array of tags from the allowed list. "
+            "Respond strictly as JSON object: {identifier: [tags...]}, where identifier can be any unique key from the row (e.g., 원료코드_내부 or CAS_NO). "
+            "Rows:\n"
+            f"{json.dumps(rows, ensure_ascii=False, indent=2)}"
+        )
+        row_tags = {}
+        try:
+            resp = llm_fn(prompt)
+            data = json.loads(resp)
+            if isinstance(data, dict):
+                for ident, tags in data.items():
+                    if isinstance(tags, list):
+                        clean = [t for i, t in enumerate(tags) if isinstance(t, str) and t in allowed_tags and t not in tags[:i]]
+                        row_tags[ident] = clean
+        except Exception:
+            # heuristic per-row if LLM fails
+            for row in rows:
+                ident = row.get("원료코드_내부") or row.get("CAS_NO") or row.get("id") or row.get("code") or str(_hashable(row))
+                row_tags[ident] = _heuristic_tags(field, row, allowed_tags)
+        tagged[field] = row_tags
+
+    # heuristic fallback for any missing tags
+    for k, v in fields.items():
+        if k not in tagged:
+            tagged[k] = _heuristic_tags(k, v, allowed_tags)
+
+    return tagged
+
+
+def _heuristic_tags(field: str, value, allowed_tags: list) -> list:
+    name = field.lower()
+    tags = []
+    if any(t in name for t in ["제품", "batch", "lot", "코드"]):
+        tags.append("일반 정보")
+    if any(t in name for t in ["영양", "kcal", "kj", "당류", "탄수화물", "나트륨", "단백질", "지방", "brix", "ph"]):
+        tags.append("영양·단위")
+    if "알레르" in name or "allergen" in name:
+        tags.append("알레르겐")
+    if any(t in name for t in ["원료", "규격", "배합", "첨가", "ingredient", "additive"]):
+        tags.append("첨가물·코드")
+    if any(t in name for t in ["유통기한", "표기", "내용량", "기한", "포장"]):
+        tags.append("표기·기한")
+    if any(t in name for t in ["원산지", "제조지", "공장", "origin"]):
+        tags.append("원산지·공장")
+    # dedupe and keep allowed only
+    return [t for i, t in enumerate(tags) if t in allowed_tags and t not in tags[:i]]
 
 
 def fld_from_aliases(aliases: list, source: str) -> str:
