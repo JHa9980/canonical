@@ -25,6 +25,12 @@ client = OpenAI(api_key=os.getenv("OPENAI_API_KEY"))
 app = FastAPI(title="Canonical Report API", version="1.0.0")
 
 
+@app.get("/health")
+def health() -> dict:
+    """Lightweight liveness endpoint for Kubernetes probes."""
+    return {"status": "ok"}
+
+
 def gpt_json(prompt: str) -> str:
     resp = client.chat.completions.create(
         model="gpt-4o-mini",

@@ -35,7 +35,7 @@ python main.py
 
 ## REST API
 ```bash
-uvicorn canonical_report.api:app --reload
+PYTHONPATH=./src uvicorn canonical_report.api:app --reload
 ```
 Swagger: `http://localhost:8000/docs`
 
@@ -54,6 +54,13 @@ Swagger: `http://localhost:8000/docs`
 - 출력: `mapping`, `consistency`, `canonical`, `field_tags`
   - `canonical.fields`: 가능한 한 모든 소스 값을 병합(매핑/공통 필드 모두 포함).
   - `field_tags`: LLM + 휴리스틱 태그({필드: [태그]} 또는 리스트-딕셔너리는 {식별자: [태그]}).
+
+## Docker (FastAPI)
+```bash
+docker build -t canonical-report:local .
+docker run -p 8000:8000 -e OPENAI_API_KEY=... canonical-report:local
+```
+- 기본 포트 8000, `GET /health` 헬스 체크 제공.
 
 ## 태그 정책
 허용 태그는 6개로 고정:
@@ -119,4 +126,3 @@ Swagger: `http://localhost:8000/docs`
 - 정합성/캐노니컬은 모두 `consistency.py` 로직을 공유합니다.
 - `field_tags`는 캐노니컬 값과 별도 최상위로 반환합니다(값은 `canonical.fields` 참조).
 - diffs에는 실제로 다른 값/키/행만 남깁니다.
-
