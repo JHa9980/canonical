@@ -26,51 +26,6 @@ def _is_effective_value(value) -> bool:
     return True
 
 
-def _prune_language_mismatch(per_source: Dict[str, Dict[str, object]]) -> Dict[str, Dict[str, object]]:
-    """
-    Remove values that don't match the language hint in field names:
-    - *_국문 : must contain Hangul; otherwise set to None/remove.
-    - *_영문 : if contains Hangul only, set to None/remove.
-    Applies to top-level strings and strings inside list-of-dict rows.
-    """
-    def has_hangul(s: str) -> bool:
-        return any("가" <= ch <= "힣" for ch in s)
-
-    cleaned: Dict[str, Dict[str, object]] = {}
-    for src, fields in per_source.items():
-        new_fields: Dict[str, object] = {}
-        for key, val in fields.items():
-            # handle scalars
-            if isinstance(val, str):
-                if key.endswith("_국문") and not has_hangul(val):
-                    continue
-                if key.endswith("_영문") and has_hangul(val):
-                    continue
-                new_fields[key] = val
-                continue
-            # handle list of dict rows
-            if isinstance(val, list) and val and all(isinstance(x, dict) for x in val):
-                rows = []
-                for row in val:
-                    if not isinstance(row, dict):
-                        continue
-                    new_row = {}
-                    for rk, rv in row.items():
-                        if isinstance(rv, str):
-                            if rk.endswith("_국문") and not has_hangul(rv):
-                                continue
-                            if rk.endswith("_영문") and has_hangul(rv):
-                                continue
-                        new_row[rk] = rv
-                    rows.append(new_row)
-                if rows:
-                    new_fields[key] = rows
-                continue
-            new_fields[key] = val
-        cleaned[src] = new_fields
-    return cleaned
-
-
 def _extract_json_blocks(raw_blocks: List[RawBlock]):
     """
     If a text block contains JSON (starts with or contains '{' or '[' and loads), merge it into per-source fields.
@@ -111,6 +66,56 @@ def _extract_json_blocks(raw_blocks: List[RawBlock]):
     return per_source, prov
 
 
+def _merge_xlsx_tables(raw_blocks: List[RawBlock], per_source: Dict[str, Dict[str, object]], prov: Dict[str, Dict[str, List[str]]]):
+    """
+    Add raw xlsx sheet tables into per_source as-is to ensure all sheet data is available without LLM.
+    For 2-column sheets (name/value), convert to dict; else keep rows.
+    Key: block_id (e.g., sheet_<sheetname>)
+    """
+    for b in raw_blocks:
+        if b.file_type != "xlsx" or b.block_type != "table":
+            continue
+        src = b.source_id
+        per_source.setdefault(src, {})
+        prov.setdefault(src, {})
+        # try to map 2-column sheets to dict
+        rows = b.rows or []
+        dict_mode = False
+        if rows and all(len(r) == 2 for r in rows):
+            try:
+                mapped = {}
+                for r in rows:
+                    key = r[0]
+                    val = r[1] if len(r) > 1 else None
+                    if key in (None, ""):
+                        raise ValueError
+                    mapped[str(key)] = val
+                per_source[src].setdefault(b.block_id, mapped)
+                dict_mode = True
+            except Exception:
+                dict_mode = False
+        # if not dict mode, try header+rows -> list of dicts
+        if not dict_mode and rows:
+            header = rows[0]
+            body = rows[1:]
+            if len(header) > 1:
+                records = []
+                for r in body:
+                    rec = {}
+                    for col_idx, col_name in enumerate(header):
+                        if col_name in (None, ""):
+                            continue
+                        rec[str(col_name)] = r[col_idx] if col_idx < len(r) else None
+                    if rec:
+                        records.append(rec)
+                if records:
+                    per_source[src].setdefault(b.block_id, records)
+                    dict_mode = True
+        if not dict_mode:
+            per_source[src].setdefault(b.block_id, rows)
+        prov[src].setdefault(b.block_id, []).append(f"{src}:{b.block_id}")
+
+
 def _run_llm_parallel(prompts: List[str], llm_fn: LLMFn, max_workers: int = 8) -> List[str]:
     """Run LLM calls in parallel to reduce total latency."""
     results = [None] * len(prompts)
@@ -127,6 +132,7 @@ def run_pipeline(
     schemas_path: str,
     tagging_llm: LLMFn,
     extraction_llm: LLMFn,
+    mapping_llm: LLMFn | None = None,
     tolerance: Dict[str, float] | None = None,
     priority_order: Iterable[str] | None = None,
 ):
@@ -137,17 +143,26 @@ def run_pipeline(
         extraction_llm=extraction_llm,
     )
 
+    # Optional field mapping via LLM (cross-source, semantic)
+    mapping_llm = mapping_llm or tagging_llm
+    schemas = structuring.load_section_schemas(schemas_path)
+    mapping = map_fields_with_llm(extracted["per_source_fields"], schemas, mapping_llm)
+    mapped_fields, mapped_prov = apply_field_mapping(
+        extracted["per_source_fields"], extracted["per_source_provenance"], mapping
+    )
+
     consistency_result: ConsistencyResult = check_consistency(
-        extracted["per_source_fields"], tolerance=tolerance, priority=priority_order
+        mapped_fields, tolerance=tolerance, priority=priority_order
     )
     canonical: CanonicalRecord = merge_canonical(
-        extracted["per_source_fields"],
-        provenance_map=extracted["per_source_provenance"],
+        mapped_fields,
+        provenance_map=mapped_prov,
         tolerance=tolerance,
         priority=priority_order,
     )
 
     text_report = reporting.render_text_report(consistency_result, canonical)
+    tagged_fields = reporting.tag_canonical_fields(canonical)
 
     return {
         "raw_blocks": extracted["raw_blocks"],
@@ -156,6 +171,7 @@ def run_pipeline(
         "consistency": consistency_result,
         "canonical": canonical,
         "report_text": text_report,
+        "tagged_fields": tagged_fields,
         "report_prompt": reporting.build_llm_report_prompt(consistency_result, canonical),
     }
 
@@ -171,6 +187,7 @@ def extract_per_file(
     raw_blocks = ingestion.ingest_documents(file_paths)
     block_map = {b.block_id: b for b in raw_blocks}
     json_fields, json_prov = _extract_json_blocks(raw_blocks)
+    _merge_xlsx_tables(raw_blocks, json_fields, json_prov)
 
     # 2) Tagging
     schemas = structuring.load_section_schemas(schemas_path)
@@ -235,15 +252,13 @@ def extract_per_file(
                 if field not in rec and _is_effective_value(value):
                     rec[field] = value
 
-    # prune values that don't match language hints in field names
-    per_source = _prune_language_mismatch(per_source)
-
     return {
         "raw_blocks": raw_blocks,
         "tagged_blocks": tagged_blocks,
         "section_payloads": payloads,
         "per_source_fields": per_source,
         "per_source_provenance": per_source_prov,
+        "schemas": schemas,
     }
 
 
@@ -268,3 +283,79 @@ def merge_canonical(
         tolerance=tolerance,
         provenance_map=provenance_map,
     )
+
+
+def map_fields_with_llm(
+    per_source_fields: Dict[str, Dict[str, object]],
+    schemas: Dict[str, Dict],
+    llm_fn: LLMFn,
+) -> Dict[str, List[str]]:
+    """
+    Ask LLM to group semantically equivalent fields across sources into canonical keys.
+    Returns mapping: {canonical_field: ["source.field", ...], ...}
+    """
+    # Collect available fields per source (top-level only for simplicity)
+    source_summaries = []
+    for src, fields in per_source_fields.items():
+        source_summaries.append({"source": src, "fields": list(fields.keys())})
+    canonical_fields = []
+    for section in schemas.values():
+        canonical_fields.extend(section.get("fields", {}).keys())
+
+    prompt = (
+        "You are aligning product label data for international can-label compliance. "
+        "Given source fields from multiple documents, group fields that represent the same concept. "
+        "Return JSON mapping {canonical_field: [\"source.field\", ...]} using only the provided canonical_field list. "
+        "Use Korean canonical field names when provided. Do not invent new canonical fields.\n\n"
+        f"Canonical fields:\n{json.dumps(canonical_fields, ensure_ascii=False)}\n"
+        f"Sources and fields:\n{json.dumps(source_summaries, ensure_ascii=False)}"
+    )
+    try:
+        resp = llm_fn(prompt)
+        mapping = json.loads(resp)
+        if isinstance(mapping, dict):
+            return mapping
+    except Exception:
+        pass
+    return {}
+
+
+def apply_field_mapping(
+    per_source_fields: Dict[str, Dict[str, object]],
+    per_source_prov: Dict[str, Dict[str, List[str]]],
+    mapping: Dict[str, List[str]],
+) -> tuple[Dict[str, Dict[str, object]], Dict[str, Dict[str, List[str]]]]:
+    """
+    Apply LLM-produced mapping to merge differently named fields under canonical field keys.
+    mapping format: {canonical_field: ["source.field", ...]}
+    Only top-level fields are considered.
+    """
+    mapped_fields: Dict[str, Dict[str, object]] = {}
+    mapped_prov: Dict[str, Dict[str, List[str]]] = {}
+    for src, fields in per_source_fields.items():
+        for canonical, aliases in mapping.items():
+            for alias in aliases:
+                if "." not in alias:
+                    continue
+                alias_src, alias_field = alias.split(".", 1)
+                if alias_src != src:
+                    continue
+                if alias_field not in fields:
+                    continue
+                val = fields[alias_field]
+                mapped_fields.setdefault(src, {})[canonical] = val
+                if alias_field in per_source_prov.get(src, {}):
+                    mapped_prov.setdefault(src, {}).setdefault(canonical, []).extend(
+                        per_source_prov[src][alias_field]
+                    )
+    # also keep untouched fields that match canonical names directly
+    canonical_set = set(mapping.keys())
+    for src, fields in per_source_fields.items():
+        for field, val in fields.items():
+            if field in canonical_set:
+                mapped_fields.setdefault(src, {})[field] = val
+                if field in per_source_prov.get(src, {}):
+                    mapped_prov.setdefault(src, {}).setdefault(field, []).extend(
+                        per_source_prov[src][field]
+                    )
+    return mapped_fields, mapped_prov

@@ -1,11 +1,11 @@
 import os
 import sys
+import json
 from pathlib import Path
 from datetime import datetime
 
 from dotenv import load_dotenv
 from openai import OpenAI
-import yaml
 
 # Add ./src to sys.path for local imports without installation.
 PROJECT_ROOT = Path(__file__).resolve().parent
@@ -13,7 +13,12 @@ SRC_PATH = PROJECT_ROOT / "src"
 if str(SRC_PATH) not in sys.path:
     sys.path.insert(0, str(SRC_PATH))
 
-from canonical_report.pipeline import run_pipeline
+from canonical_report.pipeline import (
+    extract_per_file,
+    check_consistency,
+    merge_canonical,
+)
+from canonical_report import reporting
 
 # Load API key from .env into environment (expects OPENAI_API_KEY=...).
 load_dotenv()
@@ -37,45 +42,79 @@ def gpt4o_json(prompt: str) -> str:
 
 
 if __name__ == "__main__":
-    # samples 폴더 내 모든 문서를 대상으로 처리
+    # samples 폴더 내 모든 문서를 기본 대상으로 처리
     sample_dir = PROJECT_ROOT / "samples"
     file_paths = sorted(
         [
             str(p)
             for p in sample_dir.iterdir()
-            if p.is_file() and p.suffix.lower() in {".pptx", ".ppt", ".xlsx", ".xlsm", ".xls", ".docx"}
+            if p.is_file()
+            and not p.name.startswith("~$")  # skip temp/lock files
+            and p.suffix.lower() in {".pptx", ".ppt", ".xlsx", ".xlsm", ".xls", ".docx"}
         ]
     )
 
-    result = run_pipeline(
+    # 1) LLM 기반 추출 (per-source)
+    extracted = extract_per_file(
         file_paths=file_paths,
         schemas_path="configs/sections.yaml",
         tagging_llm=gpt4o_json,
         extraction_llm=gpt4o_json,
-        tolerance={"energy_kcal": 1.0},
-        priority_order=None,  # no source priority; use consensus/majority detection only
     )
 
-    print(result["report_text"])
-    print("\nPrompt for LLM QA report:\n", result["report_prompt"])
+    # 2) 정합성 검증 (LLM 없음)
+    consistency_result = check_consistency(extracted["per_source_fields"], tolerance={"energy_kcal": 1.0})
 
-    # Persist YAML output with timestamp
+    # 3) 병합 (LLM 없음)
+    canonical = merge_canonical(
+        extracted["per_source_fields"],
+        provenance_map=extracted["per_source_provenance"],
+        tolerance={"energy_kcal": 1.0},
+        priority=None,
+    )
+
+    # 4) 리포트
+    text_report = reporting.render_text_report(consistency_result, canonical)
+    print(text_report)
+    print("\nPrompt for LLM QA report:\n", reporting.build_llm_report_prompt(consistency_result, canonical))
+
+    # Persist outputs with timestamp
     outputs_dir = PROJECT_ROOT / "outputs"
     outputs_dir.mkdir(exist_ok=True)
     ts = datetime.now().strftime("%Y%m%d_%H%M%S")
-    output_path = outputs_dir / f"report_{ts}.yaml"
-    # None 필드는 저장 시 제거해 깔끔하게 유지
-    canonical_filtered_fields = {k: v for k, v in result["canonical"].fields.items() if v is not None}
-    canonical_filtered_prov = {k: result["canonical"].provenance.get(k, []) for k in canonical_filtered_fields.keys()}
+
+    # 4-1) per-source 추출 결과 저장
+    per_source_dir = outputs_dir / "per-source"
+    per_source_dir.mkdir(exist_ok=True)
+    extracted_path = per_source_dir / f"extracted_{ts}.json"
+    with open(extracted_path, "w", encoding="utf-8") as fh:
+        json.dump(
+            {
+                "per_source_fields": extracted["per_source_fields"],
+                "per_source_provenance": extracted["per_source_provenance"],
+            },
+            fh,
+            ensure_ascii=False,
+            indent=2,
+        )
+
+    # 4-2) canonical/consistency 저장 (None 필드는 제거)
+    report_path = outputs_dir / f"report_{ts}.json"
+    canonical_filtered_fields = {
+        k: v for k, v in canonical.fields.items() if v is not None and k != "value"
+    }
+    canonical_filtered_prov = {k: canonical.provenance.get(k, []) for k in canonical_filtered_fields.keys()}
     payload = {
-        "consistency": result["consistency"].model_dump(),
+        "consistency": consistency_result.model_dump(),
         "canonical": {
-            **result["canonical"].model_dump(),
+            **canonical.model_dump(),
             "fields": canonical_filtered_fields,
             "provenance": canonical_filtered_prov,
         },
-        "report_text": result["report_text"],
+        "report_text": text_report,
     }
-    with open(output_path, "w", encoding="utf-8") as fh:
-        yaml.safe_dump(payload, fh, allow_unicode=True, sort_keys=False)
-    print(f"\nSaved YAML report to {output_path}")
+    with open(report_path, "w", encoding="utf-8") as fh:
+        json.dump(payload, fh, ensure_ascii=False, indent=2)
+
+    print(f"\nSaved per-source to {extracted_path}")
+    print(f"Saved canonical report to {report_path}")

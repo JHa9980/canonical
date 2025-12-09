@@ -139,6 +139,9 @@ def ingest_documents(paths: Iterable[str]) -> List[RawBlock]:
     for path in paths:
         ext = os.path.splitext(path)[1].lower()
         source_id = os.path.basename(path)
+        if source_id.startswith("~$"):
+            # skip temp/lock files
+            continue
         if ext in (".pptx", ".ppt"):
             all_blocks.extend(ingest_pptx(path, source_id))
         elif ext in (".xlsx", ".xlsm", ".xls"):
