@@ -59,8 +59,8 @@ def compare_records(
         mismatch = _values_mismatch(field, values, tolerance)
 
         if mismatch:
-            suggested = _resolve_suggested_value(per_source, priority_list)
             filtered_values = _diff_only(per_source)
+            suggested = _resolve_suggested_value(filtered_values, priority_list)
             diffs.append(
                 ConsistencyDiff(
                     field=field,
@@ -253,7 +253,7 @@ def _diff_only(per_source: Dict[str, object]) -> Dict[str, object]:
             slim[src] = {k: v.get(k) for k in differing}
         return slim
 
-    # list-of-dict: keep only rows whose hash-count differs across sources (no id assumption)
+    # list-of-dict: keep only rows whose presence/count differs across sources; trim to differing keys
     if all(isinstance(v, list) for v in vals) and all(isinstance(x, dict) for v in vals for x in v):
         from collections import Counter
 
@@ -266,15 +266,86 @@ def _diff_only(per_source: Dict[str, object]) -> Dict[str, object]:
         differing_hashes = []
         for h in all_hashes:
             counts = [c.get(h, 0) for c in counters.values()]
-            # keep if at least two sources have this row and counts are not identical
-            if len({cnt for cnt in counts if cnt > 0}) >= 2 and len(set(counts)) > 1:
+            # if counts differ across sources (including presence/absence), keep
+            if len(set(counts)) > 1:
                 differing_hashes.append(h)
 
+        # try to detect identifier key to align rows
+        all_rows = [r for lst in vals for r in lst]
+        common_keys = set(all_rows[0].keys()) if all_rows else set()
+        for r in all_rows[1:]:
+            common_keys &= set(r.keys())
+
+        def choose_id_key():
+            best_key = None
+            best_overlap = 0
+            for k in common_keys:
+                overlap = None
+                unique_ok = True
+                for lst in vals:
+                    seen_raw = [row.get(k) for row in lst if row.get(k) not in (None, "")]
+                    seen = []
+                    for v in seen_raw:
+                        try:
+                            hv = _hashable(v)
+                        except Exception:
+                            hv = None
+                        if hv is None:
+                            continue
+                        seen.append(hv)
+                    if len(seen) != len(set(seen)):
+                        unique_ok = False
+                        break
+                    overlap = overlap & set(seen) if overlap is not None else set(seen)
+                if not unique_ok or not overlap:
+                    continue
+                if len(overlap) > best_overlap:
+                    best_overlap = len(overlap)
+                    best_key = k
+            return best_key
+
+        id_key = choose_id_key()
+
+        if id_key:
+            maps = {src: {row[id_key]: row for row in lst if row.get(id_key) not in (None, "")} for src, lst in eff.items()}
+            ids = set().union(*[m.keys() for m in maps.values()])
+            slim = {}
+            for ident in ids:
+                rows = {src: m[ident] for src, m in maps.items() if ident in m}
+                if len(rows) < 2:
+                    continue
+                keys = set().union(*[r.keys() for r in rows.values()])
+                differing_keys = []
+                for k in keys:
+                    sub = [r.get(k) for r in rows.values()]
+                    if _values_mismatch(f"{id_key}.{k}", sub, {}):
+                        differing_keys.append(k)
+                if differing_keys:
+                    for src, row in rows.items():
+                        trimmed = {k: row.get(k) for k in differing_keys}
+                        trimmed[id_key] = ident
+                        slim.setdefault(src, []).append(trimmed)
+            return slim if slim else eff
+
+        # no id: keep differing hashes and trim to differing keys across kept rows
+        kept_rows = {src: [r for r in lst if row_hash(r) in differing_hashes] for src, lst in eff.items()}
+        all_kept = [r for lst in kept_rows.values() for r in lst]
+        if not all_kept:
+            return eff
+        keys = set().union(*[r.keys() for r in all_kept])
+        differing_keys = []
+        for k in keys:
+            sub = [r.get(k) for r in all_kept]
+            if _values_mismatch(f"row.{k}", sub, {}):
+                differing_keys.append(k)
         slim = {}
-        for src, lst in eff.items():
-            rows = [r for r in lst if row_hash(r) in differing_hashes]
-            if rows:
-                slim[src] = rows
+        for src, lst in kept_rows.items():
+            trimmed_rows = []
+            for r in lst:
+                tr = {k: r.get(k) for k in differing_keys}
+                trimmed_rows.append(tr)
+            if trimmed_rows:
+                slim[src] = trimmed_rows
         return slim if slim else eff
 
     return eff
