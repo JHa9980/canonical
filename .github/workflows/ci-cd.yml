@@ -9,8 +9,8 @@ jobs:
     runs-on: ubuntu-latest
 
     env:
-      NAME: labelable-user
-      IMAGE_NAME: backend
+      NAME: labelable-fastapi
+      IMAGE_NAME: canonical
       VERSION: dev-${{ github.run_number }}
       REGISTRY_HOST: amdp-registry.skala-ai.com
       PROJECT: skala25a
