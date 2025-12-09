@@ -74,6 +74,6 @@ jobs:
           KUBECONFIG: ${{ env.KUBECONFIG }}
         run: |
           kubectl set image deployment/${{ env.NAME }}-${{ env.IMAGE_NAME }} \
-            backend=${{ env.REGISTRY_HOST }}/${{ env.PROJECT }}/${{ env.NAME }}-${{ env.IMAGE_NAME }}:${{ env.VERSION }} \
+            fastapi-canonical=${{ env.REGISTRY_HOST }}/${{ env.PROJECT }}/${{ env.NAME }}-${{ env.IMAGE_NAME }}:${{ env.VERSION }} \
             -n skala-practice
           kubectl rollout status deployment/${{ env.NAME }}-${{ env.IMAGE_NAME }} -n skala-practice
