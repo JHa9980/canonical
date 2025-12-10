@@ -3,7 +3,7 @@ from __future__ import annotations
 import os
 from typing import List, Optional
 
-from fastapi import FastAPI
+from fastapi import FastAPI, Body
 from pydantic import BaseModel
 from dotenv import load_dotenv
 from openai import OpenAI
@@ -58,7 +58,15 @@ class ConsistencyRequest(BaseModel):
 
 
 @app.post("/extract")
-def api_extract(req: ExtractRequest):
+def api_extract(
+    req: ExtractRequest = Body(
+        ...,
+        example={
+            "file_paths": [],
+            "schemas_path": "configs/sections.yaml",
+        },
+    )
+):
     # default to samples folder if no file_paths provided
     file_paths = req.file_paths
     if not file_paths:
@@ -86,7 +94,24 @@ def api_extract(req: ExtractRequest):
 
 
 @app.post("/consistency")
-def api_consistency(req: ConsistencyRequest):
+def api_consistency(
+    req: ConsistencyRequest = Body(
+        ...,
+        example={
+            "per_source_fields": {
+                "a.docx": {"제품명": "레몬탄산음료 베이스"},
+                "product_data.xlsx": {"제품명": "Lemon Sparkling Drink"},
+            },
+            "per_source_provenance": {
+                "a.docx": {"제품명": ["a.docx:paragraph_1"]},
+                "product_data.xlsx": {"제품명": ["product_data.xlsx:sheet_제품COA_기본정보"]},
+            },
+            "schemas_path": "configs/sections.yaml",
+            "tolerance": {},
+            "priority": [],
+        },
+    )
+):
     schemas = load_section_schemas(req.schemas_path)
     psf = req.per_source_fields or {}
     psp = req.per_source_provenance or {}
@@ -109,7 +134,24 @@ def api_consistency(req: ConsistencyRequest):
 
 
 @app.post("/canonical")
-def api_canonical(req: ConsistencyRequest):
+def api_canonical(
+    req: ConsistencyRequest = Body(
+        ...,
+        example={
+            "per_source_fields": {
+                "a.docx": {"제품명": "레몬탄산음료 베이스"},
+                "product_data.xlsx": {"제품명": "Lemon Sparkling Drink"},
+            },
+            "per_source_provenance": {
+                "a.docx": {"제품명": ["a.docx:paragraph_1"]},
+                "product_data.xlsx": {"제품명": ["product_data.xlsx:sheet_제품COA_기본정보"]},
+            },
+            "schemas_path": "configs/sections.yaml",
+            "tolerance": {},
+            "priority": [],
+        },
+    )
+):
     schemas = load_section_schemas(req.schemas_path)
     psf = req.per_source_fields or {}
     psp = req.per_source_provenance or {}
@@ -136,11 +178,31 @@ def api_canonical(req: ConsistencyRequest):
     canonical = merge_canonical(merged_records, provenance_map=merged_prov, tolerance=req.tolerance, priority=req.priority)
     # LLM 기반 태그 부여
     field_tags = _llm_tag_fields(canonical.fields, gpt_json)
+
+    # PDF 보고서 생성 (outputs/report_YYYYMMDD_HHMMSS.pdf)
+    pdf_path = None
+    pdf_error = None
+    try:
+        from pathlib import Path
+        from datetime import datetime
+
+        outputs_dir = Path(__file__).resolve().parent.parent.parent / "outputs" / "temp"
+        outputs_dir.mkdir(parents=True, exist_ok=True)
+        ts = datetime.now().strftime("%Y%m%d_%H%M%S")
+        import uuid
+        pdf_path = outputs_dir / f"report_{ts}_{uuid.uuid4().hex[:8]}.pdf"
+        reporting.render_pdf_report(consistency, canonical, str(pdf_path), field_tags)
+    except Exception as e:
+        pdf_path = None
+        pdf_error = str(e)
+
     return {
         "mapping": mapping_filtered,
         "consistency": consistency.model_dump(),
         "canonical": canonical.model_dump(),
         "field_tags": field_tags,
+        "pdf_report": str(pdf_path) if pdf_path else None,
+        "pdf_error": pdf_error,
     }
 
 

@@ -1,3 +1,11 @@
+"""
+Local CLI runner to exercise the pipeline without FastAPI.
+ - Loads OpenAI key from .env (OPENAI_API_KEY).
+ - Ingests all docs in ./samples by default.
+ - Runs LLM tagging/extraction, consistency check, canonical merge.
+ - Saves JSON report + PDF into ./outputs/.
+"""
+
 import os
 import sys
 import json
@@ -13,22 +21,16 @@ SRC_PATH = PROJECT_ROOT / "src"
 if str(SRC_PATH) not in sys.path:
     sys.path.insert(0, str(SRC_PATH))
 
-from canonical_report.pipeline import (
-    extract_per_file,
-    check_consistency,
-    merge_canonical,
-)
+from canonical_report.pipeline import extract_per_file, check_consistency, merge_canonical
 from canonical_report import reporting
 
-# Load API key from .env into environment (expects OPENAI_API_KEY=...).
+
 load_dotenv()
 client = OpenAI(api_key=os.getenv("OPENAI_API_KEY"))
 
 
-def gpt4o_json(prompt: str) -> str:
-    """
-    Call gpt-4o-mini with strict JSON response format for both tagging and extraction prompts.
-    """
+def gpt_json(prompt: str) -> str:
+    """Call gpt-4o-mini and enforce JSON output."""
     resp = client.chat.completions.create(
         model="gpt-4o-mini",
         messages=[
@@ -41,49 +43,43 @@ def gpt4o_json(prompt: str) -> str:
     return resp.choices[0].message.content
 
 
-if __name__ == "__main__":
-    # samples 폴더 내 모든 문서를 기본 대상으로 처리
+def main():
+    # 1) Pick input files (default: all docs in ./samples)
     sample_dir = PROJECT_ROOT / "samples"
     file_paths = sorted(
         [
             str(p)
             for p in sample_dir.iterdir()
-            if p.is_file()
-            and not p.name.startswith("~$")  # skip temp/lock files
+            if p.is_file() and not p.name.startswith("~$")
             and p.suffix.lower() in {".pptx", ".ppt", ".xlsx", ".xlsm", ".xls", ".docx"}
         ]
     )
+    if not file_paths:
+        raise SystemExit("No input files found in ./samples. Pass your own paths by editing run_local_report.py.")
 
-    # 1) LLM 기반 추출 (per-source)
+    # 2) LLM 기반 per-source 추출/태깅
     extracted = extract_per_file(
         file_paths=file_paths,
         schemas_path="configs/sections.yaml",
-        tagging_llm=gpt4o_json,
-        extraction_llm=gpt4o_json,
+        tagging_llm=gpt_json,
+        extraction_llm=gpt_json,
     )
 
-    # 2) 정합성 검증 (LLM 없음)
-    consistency_result = check_consistency(extracted["per_source_fields"], tolerance={"energy_kcal": 1.0})
+    # 3) 정합성 검증 (비LLM)
+    consistency_result = check_consistency(extracted["per_source_fields"])
 
-    # 3) 병합 (LLM 없음)
+    # 4) 캐노니컬 병합 (비LLM)
     canonical = merge_canonical(
         extracted["per_source_fields"],
         provenance_map=extracted["per_source_provenance"],
-        tolerance={"energy_kcal": 1.0},
-        priority=None,
     )
 
-    # 4) 리포트
-    text_report = reporting.render_text_report(consistency_result, canonical)
-    print(text_report)
-    print("\nPrompt for LLM QA report:\n", reporting.build_llm_report_prompt(consistency_result, canonical))
-
-    # Persist outputs with timestamp
+    # 5) 텍스트/파일 출력
     outputs_dir = PROJECT_ROOT / "outputs"
     outputs_dir.mkdir(exist_ok=True)
     ts = datetime.now().strftime("%Y%m%d_%H%M%S")
 
-    # 4-1) per-source 추출 결과 저장
+    # per-source 추출 결과
     per_source_dir = outputs_dir / "per-source"
     per_source_dir.mkdir(exist_ok=True)
     extracted_path = per_source_dir / f"extracted_{ts}.json"
@@ -98,23 +94,35 @@ if __name__ == "__main__":
             indent=2,
         )
 
-    # 4-2) canonical/consistency 저장 (None 필드는 제거)
+    # canonical/consistency 요약
     report_path = outputs_dir / f"report_{ts}.json"
-    canonical_filtered_fields = {
-        k: v for k, v in canonical.fields.items() if v is not None and k != "value"
-    }
-    canonical_filtered_prov = {k: canonical.provenance.get(k, []) for k in canonical_filtered_fields.keys()}
+    text_report = reporting.render_text_report(consistency_result, canonical)
     payload = {
         "consistency": consistency_result.model_dump(),
-        "canonical": {
-            **canonical.model_dump(),
-            "fields": canonical_filtered_fields,
-            "provenance": canonical_filtered_prov,
-        },
+        "canonical": canonical.model_dump(),
         "report_text": text_report,
     }
     with open(report_path, "w", encoding="utf-8") as fh:
         json.dump(payload, fh, ensure_ascii=False, indent=2)
 
-    print(f"\nSaved per-source to {extracted_path}")
-    print(f"Saved canonical report to {report_path}")
+    # PDF 보고서 (임시 저장: outputs/temp)
+    temp_dir = outputs_dir / "temp"
+    temp_dir.mkdir(parents=True, exist_ok=True)
+    pdf_path = temp_dir / f"report_{ts}.pdf"
+    try:
+        reporting.render_pdf_report(consistency_result, canonical, str(pdf_path))
+        pdf_msg = f"PDF saved: {pdf_path}"
+    except Exception as e:
+        pdf_msg = f"PDF generation failed: {e}"
+
+    print("=== Local run completed ===")
+    print(f"inputs: {file_paths}")
+    print(f"per-source: {extracted_path}")
+    print(f"report json: {report_path}")
+    print(pdf_msg)
+    print("\nText report preview:\n")
+    print(text_report)
+
+
+if __name__ == "__main__":
+    main()

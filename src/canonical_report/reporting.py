@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import json
-from typing import List
+from typing import List, Dict, Optional
 from collections import defaultdict
 
 from .models import CanonicalRecord, ConsistencyResult
@@ -35,6 +35,206 @@ def render_text_report(consistency: ConsistencyResult, canonical: CanonicalRecor
         prov = ", ".join(canonical.provenance.get(key, []))
         lines.append(f"- {key}: {value} [from: {prov}]")
     return "\n".join(lines)
+
+
+def render_pdf_report(
+    consistency: ConsistencyResult,
+    canonical: CanonicalRecord,
+    output_path: str,
+    field_tags: Optional[Dict[str, object]] = None,
+):
+    """
+    Render a simple human-friendly PDF report.
+    """
+    try:
+        from fpdf import FPDF
+    except ImportError as e:
+        raise ImportError("fpdf2 is required for PDF rendering. Install from requirements.txt") from e
+
+    # Try to load a Unicode font (system installed) so that Korean/Unicode renders correctly.
+    def _choose_font():
+        from pathlib import Path
+
+        candidates = [
+            r"C:\Windows\Fonts\malgun.ttf",
+            r"C:\Windows\Fonts\malgunbd.ttf",
+            r"C:\Windows\Fonts\NanumGothic.ttf",
+            r"C:\Windows\Fonts\NanumGothicBold.ttf",
+            r"C:\Windows\Fonts\gulim.ttc",
+            r"/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
+            r"/usr/share/fonts/truetype/noto/NotoSansCJK-Regular.ttc",
+        ]
+        for p in candidates:
+            if Path(p).exists():
+                return Path(p)
+        return None
+
+    font_path = _choose_font()
+    font_family = "Helvetica"
+
+    pdf = FPDF()
+    pdf.set_auto_page_break(auto=True, margin=12)
+    pdf.set_left_margin(10)
+    pdf.set_right_margin(10)
+    pdf.add_page()
+    PAGE_WIDTH = pdf.w - pdf.l_margin - pdf.r_margin
+    if font_path:
+        font_family = "UniFont"
+        # register once for normal/bold (using same TTF)
+        pdf.add_font(font_family, "", str(font_path), uni=True)
+        pdf.add_font(font_family, "B", str(font_path), uni=True)
+    # Helpers to avoid font errors with non-Unicode fonts
+    # use small-ish fonts to maximize available width
+    FONT_BIG = 12
+    FONT_BODY = 9
+    FONT_SUB = 8
+
+    def _set_font(style="", size=FONT_BODY):
+        try:
+            pdf.set_font(font_family, style, size)
+        except Exception:
+            pdf.set_font("Helvetica", style, size)
+
+    def _txt(text: str) -> str:
+        if font_path:
+            return text
+        # fallback: strip unsupported chars to avoid exceptions
+        return text.encode("latin-1", errors="replace").decode("latin-1")
+
+    def _render_value_lines(val, prefix=""):
+        lines = []
+        if isinstance(val, list):
+            if all(isinstance(x, dict) for x in val):
+                for idx, row in enumerate(val, 1):
+                    lines.append(f"{prefix}- item {idx}:")
+                    for k, v in row.items():
+                        lines.extend(_render_value_lines(v, prefix=f"{prefix}    {k}: "))
+            else:
+                joined = ", ".join(str(x) for x in val)
+                lines.append(f"{prefix}- {joined}")
+        elif isinstance(val, dict):
+            for k, v in val.items():
+                if isinstance(v, (dict, list)):
+                    lines.append(f"{prefix}{k}:")
+                    lines.extend(_render_value_lines(v, prefix=f"{prefix}    "))
+                else:
+                    lines.append(f"{prefix}{k}: {v}")
+        else:
+            lines.append(f"{prefix}{val}")
+        return lines
+
+    def _write_wrapped(text: str, h=5):
+        # break overly long tokens to avoid width errors; allow longer lines to reduce wrapping
+        max_len = 120
+        for raw_line in text.splitlines():
+            line = raw_line
+            while len(line) > max_len:
+                chunk, line = line[:max_len], line[max_len:]
+                pdf.set_x(pdf.l_margin)
+                pdf.multi_cell(PAGE_WIDTH, h, _txt(chunk))
+            pdf.set_x(pdf.l_margin)
+            pdf.multi_cell(PAGE_WIDTH, h, _txt(line if line else " "))
+            pdf.set_x(pdf.l_margin)
+
+    def _cell(text, h=8, ln=True, style=""):
+        _set_font(style, 12)
+        pdf.set_x(pdf.l_margin)
+        pdf.cell(0, h, _txt(text), ln=1 if ln else 0)
+
+    def _mc(text, h=6, style=""):
+        _set_font(style, 10)
+        pdf.set_x(pdf.l_margin)
+        pdf.multi_cell(0, h, _txt(text))
+
+    def _compact_lines(val):
+        """Return compact, one-line-per-item strings for diff display."""
+        def join_kv(d: dict) -> str:
+            return ", ".join(f"{k}={v}" for k, v in d.items())
+
+        if isinstance(val, list):
+            if all(isinstance(x, dict) for x in val):
+                lines = []
+                for idx, row in enumerate(val, 1):
+                    ident = row.get("CAS_NO") or row.get("원료코드_내부") or row.get("id") or row.get("code") or idx
+                    rest = {k: v for k, v in row.items() if k not in ("CAS_NO", "원료코드_내부", "id", "code")}
+                    line = f"항목{idx}({ident}): " + join_kv(rest) if rest else f"항목{idx}({ident})"
+                    lines.append(line)
+                return lines if lines else ["-"]
+            return [", ".join(str(x) for x in val)]
+        if isinstance(val, dict):
+            return [join_kv(val)]
+        if val is None:
+            return ["(값 없음)"]
+        return [str(val)]
+
+    _set_font("B", FONT_BIG + 2)
+    pdf.set_x(pdf.l_margin)
+    pdf.cell(PAGE_WIDTH, 10, _txt("정합 보고서"), ln=1)
+
+    # Canonical fields
+    _set_font("B", FONT_BIG)
+    pdf.set_x(pdf.l_margin)
+    pdf.multi_cell(PAGE_WIDTH, 8, _txt("정합 데이터"))
+    _set_font(size=FONT_BODY)
+    for field, value in canonical.fields.items():
+        if value is None:
+            continue
+        tags = None
+        if field_tags and field in field_tags:
+            tags = field_tags[field]
+        display_name = field[6:] if field.startswith("sheet_") else field
+        _set_font("B", FONT_BODY)
+        _write_wrapped(f"- {display_name}", h=6)
+        _set_font(size=FONT_SUB)
+        for line in _render_value_lines(value, prefix="    "):
+            _write_wrapped(line, h=5)
+        if tags:
+            if isinstance(tags, dict):
+                _write_wrapped("  태그:", h=5)
+                for k, v in tags.items():
+                    if isinstance(v, list):
+                        _write_wrapped(f"    {k}: {', '.join(v)}", h=5)
+                    else:
+                        _write_wrapped(f"    {k}: {v}", h=5)
+            elif isinstance(tags, list):
+                _write_wrapped(f"  태그: {', '.join(tags)}", h=5)
+            else:
+                _write_wrapped(f"  태그: {tags}", h=5)
+        prov = canonical.provenance.get(field, [])
+        if prov:
+            _write_wrapped("  출처파일:", h=5)
+            for p in prov:
+                _write_wrapped(f"    - {p}", h=5)
+
+    pdf.ln(4)
+    # Consistency summary (placed after canonical for readability)
+    _set_font("B", FONT_BIG)
+    pdf.set_x(pdf.l_margin)
+    pdf.multi_cell(PAGE_WIDTH, 8, _txt(f"정합 상태: {consistency.status}"))
+    if consistency.diffs:
+        for diff in consistency.diffs:
+            _set_font("B", FONT_BODY)
+            _write_wrapped(f"- {diff.field} (불일치)", h=6)
+            _set_font(size=FONT_SUB)
+            # per-source values
+            if isinstance(diff.values, dict):
+                for src, val in diff.values.items():
+                    lines = _compact_lines(val)
+                    _write_wrapped(f"  {src}:", h=5)
+                    for line in lines:
+                        _write_wrapped(f"    {line}", h=5)
+            else:
+                _write_wrapped(f"  값: {diff.values}", h=5)
+            if diff.suggested_value is not None:
+                _write_wrapped("  권장값:", h=5)
+                for line in _compact_lines(diff.suggested_value):
+                    _write_wrapped(f"    {line}", h=5)
+            if diff.rationale:
+                _write_wrapped(f"  선정 이유: {diff.rationale}", h=5)
+    else:
+        pdf.multi_cell(PAGE_WIDTH, 7, _txt("불일치 없음"))
+
+    pdf.output(output_path)
 
 
 def tag_canonical_fields(canonical: CanonicalRecord) -> list:
