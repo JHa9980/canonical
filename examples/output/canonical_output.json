@@ -1,0 +1,407 @@
+{
+  "mapping": {
+    "제품명": [
+      "lemon_product_base.docx.제품명",
+      "product_data.xlsx.제품명"
+    ],
+    "원료규격_테이블": [
+      "a.docx.원료규격서목록",
+      "lemon_ingredients.pptx.원료규격서목록"
+    ]
+  },
+  "consistency": {
+    "status": "INCONSISTENT",
+    "diffs": [
+      {
+        "field": "제품명",
+        "values": {
+          "lemon_product_base.docx": "레몬탄산음료 베이스",
+          "product_data.xlsx": "Lemon Sparkling Drink"
+        },
+        "unit_mismatch": false,
+        "suggested_value": "레몬탄산음료 베이스",
+        "rationale": "Chose majority/most frequent value across sources."
+      },
+      {
+        "field": "원료규격서목록",
+        "values": {
+          "a.docx": [
+            {
+              "GMO여부": true,
+              "CAS_NO": "57-50-1"
+            },
+            {
+              "성분규격": {
+                "순도_퍼센트_min": 99.5,
+                "수분_퍼센트_max": 20.5,
+                "pH_1percent_solution": "2.1 ~ 2.4"
+              },
+              "CAS_NO": "77-92-9"
+            }
+          ],
+          "lemon_ingredients.pptx": [
+            {
+              "GMO여부": false,
+              "CAS_NO": "57-50-1"
+            },
+            {
+              "성분규격": {
+                "순도_퍼센트_min": 99.5,
+                "수분_퍼센트_max": 0.5,
+                "pH_1percent_solution": "2.1 ~ 2.4"
+              },
+              "CAS_NO": "77-92-9"
+            }
+          ]
+        },
+        "unit_mismatch": false,
+        "suggested_value": [
+          {
+            "GMO여부": true,
+            "CAS_NO": "57-50-1"
+          },
+          {
+            "성분규격": {
+              "순도_퍼센트_min": 99.5,
+              "수분_퍼센트_max": 20.5,
+              "pH_1percent_solution": "2.1 ~ 2.4"
+            },
+            "CAS_NO": "77-92-9"
+          }
+        ],
+        "rationale": "Chose majority/most frequent value across sources."
+      }
+    ]
+  },
+  "canonical": {
+    "product_id": null,
+    "schema_version": "v1",
+    "fields": {
+      "sheet_미생물": [
+        {
+          "항목명": "총호기성생균수",
+          "측정값": 10,
+          "단위": "CFU/mL",
+          "규격상한": 100,
+          "시험방법": "ISO 4833-1"
+        },
+        {
+          "항목명": "효모 및 곰팡이",
+          "측정값": "<10",
+          "단위": "CFU/mL",
+          "규격상한": 10,
+          "시험방법": "ISO 21527-1"
+        }
+      ],
+      "제품기본정보": {
+        "내부제품코드": "PRD-LEMON-SODA-330-EU",
+        "제품명": "레몬탄산음료 베이스",
+        "브랜드명": "K Spark",
+        "제품분류_대분류": "Soft Drinks",
+        "제품분류_소분류": "Carbonated Lemon Drink",
+        "제조국가": "KR"
+      },
+      "sheet_규격서_의무항목": {
+        "항목": "값",
+        "기준": "100 mL",
+        "에너지_kJ": 142,
+        "에너지_kcal": 34,
+        "지방_g": 0,
+        "포화지방_g": 0,
+        "탄수화물_g": 8,
+        "당류_g": 7.8,
+        "단백질_g": 0,
+        "식염_g": 0.025
+      },
+      "배합표": {
+        "기준배치량_kg": 1000,
+        "원료목록": [
+          {
+            "원료순번": 1,
+            "원료코드_내부": "ING-001",
+            "원료명_국문": "정제수",
+            "원료명_영문": "Water",
+            "기능": "용매",
+            "배합비율_퍼센트": 87.25,
+            "알레르기유발물질": null,
+            "원산지": "KR",
+            "가공보조제여부": false
+          },
+          {
+            "원료순번": 2,
+            "원료코드_내부": "ING-002",
+            "원료명_국문": "백설탕",
+            "원료명_영문": "Sugar",
+            "기능": "감미료",
+            "배합비율_퍼센트": 8,
+            "알레르기유발물질": null,
+            "원산지": "TH",
+            "가공보조제여부": false
+          },
+          {
+            "원료순번": 3,
+            "원료코드_내부": "ING-003",
+            "원료명_국문": "레몬농축액",
+            "원료명_영문": "Lemon juice from concentrate",
+            "기능": "향미·산도부여",
+            "배합비율_퍼센트": 2.5,
+            "알레르기유발물질": null,
+            "원산지": "IT",
+            "가공보조제여부": false,
+            "희석비율": "1:5"
+          },
+          {
+            "원료순번": 4,
+            "원료코드_내부": "ING-004",
+            "원료명_국문": "구연산",
+            "원료명_영문": "Citric acid",
+            "기능": "산도조절제",
+            "배합비율_퍼센트": 0.2,
+            "알레르기유발물질": null,
+            "원산지": "CN",
+            "가공보조제여부": false
+          },
+          {
+            "원료순번": 5,
+            "원료코드_내부": "ING-005",
+            "원료명_국문": "이산화탄소",
+            "원료명_영문": "Carbon dioxide",
+            "기능": "탄산가스",
+            "배합비율_퍼센트": 2.05,
+            "알레르기유발물질": null,
+            "원산지": "KR",
+            "가공보조제여부": false
+          }
+        ]
+      },
+      "sheet_제품규격서_기본정보": {
+        "제품명_영문": "Lemon Sparkling Drink",
+        "내용량값": 330,
+        "내용량단위": "mL",
+        "내용량표기형식": "330 mL"
+      },
+      "sheet_규격서_선택항목": {
+        "항목": "값",
+        "mono_unsaturates": null,
+        "polyunsaturates": null,
+        "polyols": null,
+        "starch": null,
+        "fibre": null,
+        "vitamins_minerals": null
+      },
+      "제품명": "레몬탄산음료 베이스",
+      "제조일자": "2025-01-01",
+      "sheet_영양성분_분석결과": {
+        "항목": "값",
+        "기준": "100mL",
+        "에너지_kJ": 142,
+        "에너지_kcal": 34,
+        "지방_g": 0,
+        "포화지방_g": 0,
+        "탄수화물_g": 8,
+        "당류_g": 7.8,
+        "단백질_g": 0,
+        "식염_g": 0.025,
+        "나트륨_mg": 10
+      },
+      "원료규격서목록": [
+        {
+          "원료코드_내부": "ING-002",
+          "원료표준명_영문": "Sugar",
+          "CAS_NO": "57-50-1",
+          "알레르기정보": null,
+          "GMO여부": true,
+          "할랄여부": true,
+          "코셔여부": true,
+          "유기농인증여부": false,
+          "성분규격": {
+            "순도_퍼센트_min": 99.8,
+            "수분_퍼센트_max": 0.1,
+            "색도": "백색 결정"
+          },
+          "중금속기준": {
+            "납_Pb_mg_per_kg_max": 0.1,
+            "카드뮴_Cd_mg_per_kg_max": 0.05,
+            "비소_As_mg_per_kg_max": 0.1,
+            "수은_Hg_mg_per_kg_max": 0.01
+          }
+        },
+        {
+          "원료코드_내부": "ING-004",
+          "원료표준명_영문": "Citric acid",
+          "CAS_NO": "77-92-9",
+          "알레르기정보": null,
+          "GMO여부": false,
+          "할랄여부": true,
+          "코셔여부": true,
+          "성분규격": {
+            "순도_퍼센트_min": 99.5,
+            "수분_퍼센트_max": 20.5,
+            "pH_1percent_solution": "2.1 ~ 2.4"
+          },
+          "중금속기준": {
+            "납_Pb_mg_per_kg_max": 0.5,
+            "수은_Hg_mg_per_kg_max": 1
+          }
+        },
+        {
+          "원료코드_내부": "ING-005",
+          "원료표준명_영문": "Carbon dioxide",
+          "CAS_NO": "124-38-9",
+          "알레르기정보": null,
+          "GMO여부": false,
+          "성분규격": {
+            "순도_퍼센트_min": 99.9
+          }
+        }
+      ],
+      "유통기한": "2026-01-01",
+      "sheet_제품COA_기본정보": {
+        "제품명": "Lemon Sparkling Drink",
+        "LOT번호": "L250101A-EU",
+        "제조일자": "2025-01-01",
+        "최소보존기한": "2026-01-01",
+        "시험기관": "본사_QA_랩 (ISO 17025 인증)"
+      },
+      "배치번호": "L250101A-EU",
+      "sheet_일반분석": [
+        {
+          "항목명": "pH",
+          "측정값": 2.8,
+          "단위": "pH",
+          "규격하한": 2.7,
+          "규격상한": 2.9,
+          "시험방법": "사내법(pH meter)"
+        },
+        {
+          "항목명": "Brix",
+          "측정값": 8.5,
+          "단위": "°Bx",
+          "규격하한": 8.3,
+          "규격상한": 8.7,
+          "시험방법": "사내법(굴절계)"
+        }
+      ]
+    },
+    "provenance": {
+      "sheet_미생물": [
+        "product_data.xlsx:sheet_미생물"
+      ],
+      "제품기본정보": [
+        "lemon_product_base.docx:document_full_text"
+      ],
+      "sheet_규격서_의무항목": [
+        "product_data.xlsx:sheet_규격서_의무항목"
+      ],
+      "배합표": [
+        "lemon_product_base.docx:document_full_text"
+      ],
+      "sheet_제품규격서_기본정보": [
+        "product_data.xlsx:sheet_제품규격서_기본정보"
+      ],
+      "sheet_규격서_선택항목": [
+        "product_data.xlsx:sheet_규격서_선택항목"
+      ],
+      "제품명": [
+        "lemon_product_base.docx:paragraph_1",
+        "lemon_product_base.docx:paragraph_3",
+        "lemon_product_base.docx:paragraph_5"
+      ],
+      "제조일자": [
+        "product_data.xlsx:sheet_제품COA_기본정보",
+        "product_data.xlsx:sheet_제품규격서_기본정보"
+      ],
+      "sheet_영양성분_분석결과": [
+        "product_data.xlsx:sheet_영양성분_분석결과"
+      ],
+      "원료규격서목록": [
+        "a.docx:document_full_text"
+      ],
+      "유통기한": [
+        "product_data.xlsx:sheet_제품COA_기본정보",
+        "product_data.xlsx:sheet_제품규격서_기본정보"
+      ],
+      "sheet_제품COA_기본정보": [
+        "product_data.xlsx:sheet_제품COA_기본정보"
+      ],
+      "배치번호": [
+        "product_data.xlsx:sheet_제품COA_기본정보",
+        "product_data.xlsx:sheet_제품규격서_기본정보"
+      ],
+      "sheet_일반분석": [
+        "product_data.xlsx:sheet_일반분석"
+      ]
+    },
+    "resolution_policy": "best_effort"
+  },
+  "field_tags": {
+    "제품기본정보": [
+      "일반 정보",
+      "원산지·공장"
+    ],
+    "sheet_규격서_의무항목": [
+      "영양·단위"
+    ],
+    "배합표": [
+      "원산지·공장",
+      "알레르겐"
+    ],
+    "sheet_제품규격서_기본정보": [
+      "일반 정보"
+    ],
+    "sheet_규격서_선택항목": [],
+    "제품명": [
+      "일반 정보"
+    ],
+    "제조일자": [
+      "표기·기한"
+    ],
+    "sheet_영양성분_분석결과": [
+      "영양·단위"
+    ],
+    "유통기한": [
+      "표기·기한"
+    ],
+    "sheet_제품COA_기본정보": [
+      "일반 정보",
+      "표기·기한"
+    ],
+    "배치번호": [
+      "일반 정보"
+    ],
+    "sheet_미생물": {
+      "총호기성생균수": [
+        "영양·단위"
+      ],
+      "효모 및 곰팡이": [
+        "영양·단위"
+      ]
+    },
+    "원료규격서목록": {
+      "ING-002": [
+        "일반 정보",
+        "영양·단위"
+      ],
+      "ING-004": [
+        "일반 정보",
+        "영양·단위"
+      ],
+      "ING-005": [
+        "일반 정보",
+        "영양·단위"
+      ]
+    },
+    "sheet_일반분석": {
+      "pH": [
+        "영양·단위",
+        "일반 정보"
+      ],
+      "Brix": [
+        "영양·단위",
+        "일반 정보"
+      ]
+    }
+  },
+  "pdf_report": "D:\\workspace\\SKALA\\canonical-report\\outputs\\temp\\report_20251210_111515_10840e0c.pdf",
+  "pdf_error": null
+}

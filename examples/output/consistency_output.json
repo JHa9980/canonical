@@ -1,0 +1,76 @@
+{
+  "mapping": {
+    "제품명": [
+      "lemon_product_base.docx.제품명",
+      "product_data.xlsx.제품명"
+    ],
+    "원료규격_테이블": [
+      "a.docx.원료규격서목록",
+      "lemon_ingredients.pptx.원료규격서목록"
+    ]
+  },
+  "consistency": {
+    "status": "INCONSISTENT",
+    "diffs": [
+      {
+        "field": "제품명",
+        "values": {
+          "lemon_product_base.docx": "레몬탄산음료 베이스",
+          "product_data.xlsx": "Lemon Sparkling Drink"
+        },
+        "unit_mismatch": false,
+        "suggested_value": "레몬탄산음료 베이스",
+        "rationale": "Chose majority/most frequent value across sources."
+      },
+      {
+        "field": "원료규격서목록",
+        "values": {
+          "a.docx": [
+            {
+              "성분규격": {
+                "순도_퍼센트_min": 99.5,
+                "수분_퍼센트_max": 20.5,
+                "pH_1percent_solution": "2.1 ~ 2.4"
+              },
+              "CAS_NO": "77-92-9"
+            },
+            {
+              "GMO여부": true,
+              "CAS_NO": "57-50-1"
+            }
+          ],
+          "lemon_ingredients.pptx": [
+            {
+              "성분규격": {
+                "순도_퍼센트_min": 99.5,
+                "수분_퍼센트_max": 0.5,
+                "pH_1percent_solution": "2.1 ~ 2.4"
+              },
+              "CAS_NO": "77-92-9"
+            },
+            {
+              "GMO여부": false,
+              "CAS_NO": "57-50-1"
+            }
+          ]
+        },
+        "unit_mismatch": false,
+        "suggested_value": [
+          {
+            "성분규격": {
+              "순도_퍼센트_min": 99.5,
+              "수분_퍼센트_max": 20.5,
+              "pH_1percent_solution": "2.1 ~ 2.4"
+            },
+            "CAS_NO": "77-92-9"
+          },
+          {
+            "GMO여부": true,
+            "CAS_NO": "57-50-1"
+          }
+        ],
+        "rationale": "Chose majority/most frequent value across sources."
+      }
+    ]
+  }
+}
