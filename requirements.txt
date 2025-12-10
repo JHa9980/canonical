@@ -9,3 +9,4 @@ requests>=2.31.0
 fastapi>=0.115.0
 uvicorn>=0.23.2
 fpdf2>=2.7.5
+python-multipart>=0.0.9

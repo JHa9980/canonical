@@ -1,9 +1,13 @@
 from __future__ import annotations
 
 import os
+import json
+import uuid
+import shutil
+from pathlib import Path
 from typing import List, Optional
 
-from fastapi import FastAPI, Body
+from fastapi import FastAPI, Body, UploadFile, File, Form
 from pydantic import BaseModel
 from dotenv import load_dotenv
 from openai import OpenAI
@@ -17,7 +21,6 @@ from .pipeline import (
 )
 from .structuring import load_section_schemas
 from . import reporting
-import json
 
 load_dotenv()
 client = OpenAI(api_key=os.getenv("OPENAI_API_KEY"))
@@ -27,7 +30,6 @@ app = FastAPI(title="Canonical Report API", version="1.0.0")
 
 @app.get("/health")
 def health() -> dict:
-    """Lightweight liveness endpoint for Kubernetes probes."""
     return {"status": "ok"}
 
 
@@ -42,11 +44,6 @@ def gpt_json(prompt: str) -> str:
         temperature=0,
     )
     return resp.choices[0].message.content
-
-
-class ExtractRequest(BaseModel):
-    file_paths: List[str] = []
-    schemas_path: str = "configs/sections.yaml"
 
 
 class ConsistencyRequest(BaseModel):
@@ -124,37 +121,33 @@ canonical_example_response = {
 
 @app.post(
     "/extract",
-    responses={200: {"description": "per-source extraction result", "content": {"application/json": {"example": extract_example_response}}}},
+    responses={
+        200: {
+            "description": "per-source extraction result",
+            "content": {"application/json": {"example": extract_example_response}},
+        }
+    },
 )
 def api_extract(
-    req: ExtractRequest = Body(
-        ...,
-        example={
-            "file_paths": [],
-            "schemas_path": "configs/sections.yaml",
-        },
-    )
+    files: List[UploadFile] = File(..., description="Upload PPTX/XLSX/DOCX files"),
+    schemas_path: str = Form("configs/sections.yaml"),
 ):
-    # default to samples folder if no file_paths provided
-    file_paths = req.file_paths
-    if not file_paths:
-        import glob
-        from pathlib import Path
-        sample_dir = Path(__file__).resolve().parent.parent.parent / "samples"
-        file_paths = [
-            str(p)
-            for p in sample_dir.iterdir()
-            if p.is_file()
-            and not p.name.startswith("~$")
-            and p.suffix.lower() in {".pptx", ".ppt", ".xlsx", ".xlsm", ".xls", ".docx"}
-        ]
+    temp_dir = Path(__file__).resolve().parent.parent.parent / "outputs" / "uploads"
+    temp_dir.mkdir(parents=True, exist_ok=True)
+    saved_paths = []
+    for f in files:
+        fname = f.filename or "upload"
+        dest = temp_dir / f"{uuid.uuid4().hex[:8]}_{fname}"
+        with open(dest, "wb") as out:
+            shutil.copyfileobj(f.file, out)
+        saved_paths.append(str(dest))
+
     extracted = extract_per_file(
-        file_paths=file_paths,
-        schemas_path=req.schemas_path,
+        file_paths=saved_paths,
+        schemas_path=schemas_path,
         tagging_llm=gpt_json,
         extraction_llm=gpt_json,
     )
-    # return per-source view only (same shape as extracted_*.json)
     return {
         "per_source_fields": extracted["per_source_fields"],
         "per_source_provenance": extracted["per_source_provenance"],
@@ -163,25 +156,30 @@ def api_extract(
 
 @app.post(
     "/consistency",
-    responses={200: {"description": "field mapping and consistency diffs", "content": {"application/json": {"example": consistency_example_response}}}},
+    responses={
+        200: {
+            "description": "field mapping and consistency diffs",
+            "content": {"application/json": {"example": consistency_example_response}},
+        }
+    },
 )
 def api_consistency(
     req: ConsistencyRequest = Body(
         ...,
         example={
             "per_source_fields": {
-                "a.docx": {"제품명": "레몬탄산음료 베이스"},
+                "lemon_product_base.docx": {"제품명": "레몬탄산음료 베이스"},
                 "product_data.xlsx": {"제품명": "Lemon Sparkling Drink"},
             },
             "per_source_provenance": {
-                "a.docx": {"제품명": ["a.docx:paragraph_1"]},
+                "lemon_product_base.docx": {"제품명": ["lemon_product_base.docx:paragraph_1"]},
                 "product_data.xlsx": {"제품명": ["product_data.xlsx:sheet_제품COA_기본정보"]},
             },
             "schemas_path": "configs/sections.yaml",
             "tolerance": {},
             "priority": [],
         },
-    )
+    ),
 ):
     schemas = load_section_schemas(req.schemas_path)
     psf = req.per_source_fields or {}
@@ -191,10 +189,8 @@ def api_consistency(
     mapping_filtered = _filter_mapping_multiple_sources(mapping_full)
     mapped_fields, mapped_prov = apply_field_mapping(psf, psp, mapping_full)
     consistency_main = check_consistency(mapped_fields, tolerance=req.tolerance, priority=req.priority)
-    # ensure all mapped aliases get compared, even if apply_field_mapping missed something
     mapping_records = _build_mapping_records(psf, mapping_filtered)
     consistency_mapped = check_consistency(mapping_records, tolerance=req.tolerance, priority=req.priority)
-    # also compare identical field names across sources
     common_records = _build_common_field_records(psf)
     consistency_common = check_consistency(common_records, tolerance=req.tolerance, priority=req.priority)
     consistency = _merge_consistency(consistency_main, consistency_mapped, consistency_common)
@@ -206,25 +202,30 @@ def api_consistency(
 
 @app.post(
     "/canonical",
-    responses={200: {"description": "canonical record with tags and PDF path", "content": {"application/json": {"example": canonical_example_response}}}},
+    responses={
+        200: {
+            "description": "canonical record with tags and PDF path",
+            "content": {"application/json": {"example": canonical_example_response}},
+        }
+    },
 )
 def api_canonical(
     req: ConsistencyRequest = Body(
         ...,
         example={
             "per_source_fields": {
-                "a.docx": {"제품명": "레몬탄산음료 베이스"},
+                "lemon_product_base.docx": {"제품명": "레몬탄산음료 베이스"},
                 "product_data.xlsx": {"제품명": "Lemon Sparkling Drink"},
             },
             "per_source_provenance": {
-                "a.docx": {"제품명": ["a.docx:paragraph_1"]},
+                "lemon_product_base.docx": {"제품명": ["lemon_product_base.docx:paragraph_1"]},
                 "product_data.xlsx": {"제품명": ["product_data.xlsx:sheet_제품COA_기본정보"]},
             },
             "schemas_path": "configs/sections.yaml",
             "tolerance": {},
             "priority": [],
         },
-    )
+    ),
 ):
     schemas = load_section_schemas(req.schemas_path)
     psf = req.per_source_fields or {}
@@ -239,7 +240,7 @@ def api_canonical(
     common_records = _build_common_field_records(psf)
     consistency_common = check_consistency(common_records, tolerance=req.tolerance, priority=req.priority)
     consistency = _merge_consistency(consistency_main, consistency_mapped, consistency_common)
-    # canonical은 매핑/공통 필드까지 합쳐 더 많은 값 채우기 (provenance는 매핑된 것만 유지)
+
     merged_records, merged_prov = _merge_records_with_prov(
         psf,
         psp,
@@ -250,21 +251,17 @@ def api_canonical(
     )
 
     canonical = merge_canonical(merged_records, provenance_map=merged_prov, tolerance=req.tolerance, priority=req.priority)
-    # LLM 기반 태그 부여
     field_tags = _llm_tag_fields(canonical.fields, gpt_json)
 
-    # PDF 보고서 생성 (outputs/report_YYYYMMDD_HHMMSS.pdf)
     pdf_path = None
     pdf_error = None
     try:
-        from pathlib import Path
-        from datetime import datetime
-
         outputs_dir = Path(__file__).resolve().parent.parent.parent / "outputs" / "temp"
         outputs_dir.mkdir(parents=True, exist_ok=True)
-        ts = datetime.now().strftime("%Y%m%d_%H%M%S")
-        import uuid
-        pdf_path = outputs_dir / f"report_{ts}_{uuid.uuid4().hex[:8]}.pdf"
+        from datetime import datetime
+
+        stamp = datetime.now().strftime("%Y%m%d_%H%M%S")
+        pdf_path = outputs_dir / f"report_{stamp}_{uuid.uuid4().hex[:8]}.pdf"
         reporting.render_pdf_report(consistency, canonical, str(pdf_path), field_tags)
     except Exception as e:
         pdf_path = None
@@ -278,21 +275,6 @@ def api_canonical(
         "pdf_report": str(pdf_path) if pdf_path else None,
         "pdf_error": pdf_error,
     }
-
-
-def _build_comparisons(mapped_fields: dict, mapped_prov: dict):
-    comps = []
-    for src, fields in mapped_fields.items():
-        for field, val in fields.items():
-            comps.append(
-                {
-                    "canonical_field": field,
-                    "source": src,
-                    "value": val,
-                    "provenance": mapped_prov.get(src, {}).get(field, []),
-                }
-            )
-    return comps
 
 
 def _build_mapping_records(per_source_fields: dict, mapping: dict) -> dict:
@@ -311,9 +293,6 @@ def _build_mapping_records(per_source_fields: dict, mapping: dict) -> dict:
 
 
 def _build_common_field_records(per_source_fields: dict) -> dict:
-    """
-    Build records for fields that share the same name across 2+ sources.
-    """
     field_sources = {}
     for src, fields in per_source_fields.items():
         for f in fields.keys():
@@ -335,30 +314,21 @@ def _merge_records_with_prov(
     mapping_records: dict,
     common_records: dict,
 ) -> tuple[dict, dict]:
-    """
-    Merge all sources of fields so canonical can be as full as possible.
-    Priority: per_source_fields base -> mapped_fields -> mapping_records -> common_records.
-    Provenance: start from per_source_provenance, then mapped_prov overrides for mapped keys.
-    """
     merged = {}
     merged_prov = {src: {k: v[:] for k, v in prov.items()} for src, prov in psp.items()}
 
-    # base: raw per-source fields
     for src, fields in psf.items():
         merged[src] = fields.copy()
 
-    # overlay mapped fields (canonical keys)
     for src, fields in mapped_fields.items():
         merged.setdefault(src, {}).update(fields)
         if src in mapped_prov:
             merged_prov.setdefault(src, {}).update(mapped_prov[src])
 
-    # overlay mapping_records (LLM mapping)
     for src, fields in mapping_records.items():
         for k, v in fields.items():
             merged.setdefault(src, {}).setdefault(k, v)
 
-    # overlay common field records
     for src, fields in common_records.items():
         for k, v in fields.items():
             merged.setdefault(src, {}).setdefault(k, v)
@@ -380,10 +350,6 @@ def _merge_consistency(*results):
 
 
 def _llm_tag_fields(fields: dict, llm_fn) -> dict:
-    """
-    Use LLM to suggest tags for each canonical field (restricted to allowed tags).
-    If value is list-of-dict, tag per-row by identifier when available.
-    """
     def _effective(v):
         if v is None:
             return False
@@ -395,13 +361,11 @@ def _llm_tag_fields(fields: dict, llm_fn) -> dict:
     if not fields:
         return {}
     allowed_tags = ["일반 정보", "영양·단위", "알레르겐", "첨가물·코드", "표기·기한", "원산지·공장"]
-    # split into simple fields vs list-of-dict fields
     simple_fields = {k: v for k, v in fields.items() if not (isinstance(v, list) and all(isinstance(x, dict) for x in v))}
     row_fields = {k: v for k, v in fields.items() if isinstance(v, list) and all(isinstance(x, dict) for x in v)}
 
     tagged = {}
 
-    # simple field tagging
     if simple_fields:
         prompt = (
             "You are tagging food label fields for compliance. "
@@ -422,13 +386,12 @@ def _llm_tag_fields(fields: dict, llm_fn) -> dict:
         except Exception:
             pass
 
-    # row-level tagging for list-of-dict fields
     for field, rows in row_fields.items():
         prompt = (
             "You are tagging ingredient/spec rows for compliance. "
             f"Allowed tags (only use these): {', '.join(allowed_tags)}. "
             "For each row, return an array of tags from the allowed list. "
-            "Respond strictly as JSON object: {identifier: [tags...]}, where identifier can be any unique key from the row (e.g., 원료코드_내부 or CAS_NO). "
+            "Respond strictly as JSON object: {identifier: [tags...]}. "
             "Rows:\n"
             f"{json.dumps(rows, ensure_ascii=False, indent=2)}"
         )
@@ -442,13 +405,17 @@ def _llm_tag_fields(fields: dict, llm_fn) -> dict:
                         clean = [t for i, t in enumerate(tags) if isinstance(t, str) and t in allowed_tags and t not in tags[:i]]
                         row_tags[ident] = clean
         except Exception:
-            # heuristic per-row if LLM fails
             for row in rows:
-                ident = row.get("원료코드_내부") or row.get("CAS_NO") or row.get("id") or row.get("code") or str(_hashable(row))
+                ident = (
+                    row.get("원료코드_내부")
+                    or row.get("CAS_NO")
+                    or row.get("id")
+                    or row.get("code")
+                    or str(row)
+                )
                 row_tags[ident] = _heuristic_tags(field, row, allowed_tags)
         tagged[field] = row_tags
 
-    # heuristic fallback for any missing tags
     for k, v in fields.items():
         if k not in tagged:
             tagged[k] = _heuristic_tags(k, v, allowed_tags)
@@ -459,31 +426,22 @@ def _llm_tag_fields(fields: dict, llm_fn) -> dict:
 def _heuristic_tags(field: str, value, allowed_tags: list) -> list:
     name = field.lower()
     tags = []
-    if any(t in name for t in ["제품", "batch", "lot", "코드"]):
+    if any(t in name for t in ["제품", "batch", "lot", "code"]):
         tags.append("일반 정보")
-    if any(t in name for t in ["영양", "kcal", "kj", "당류", "탄수화물", "나트륨", "단백질", "지방", "brix", "ph"]):
+    if any(t in name for t in ["kcal", "kj", "nutri", "brix", "ph", "sugar", "fat", "carb", "protein", "나트륨", "에너지"]):
         tags.append("영양·단위")
-    if "알레르" in name or "allergen" in name:
+    if "allergen" in name or "알레르" in name:
         tags.append("알레르겐")
-    if any(t in name for t in ["원료", "규격", "배합", "첨가", "ingredient", "additive"]):
+    if any(t in name for t in ["ingredient", "additive", "규격", "배합"]):
         tags.append("첨가물·코드")
-    if any(t in name for t in ["유통기한", "표기", "내용량", "기한", "포장"]):
+    if any(t in name for t in ["기한", "표기", "expiry", "shelf", "유통"]):
         tags.append("표기·기한")
-    if any(t in name for t in ["원산지", "제조지", "공장", "origin"]):
+    if any(t in name for t in ["원산지", "origin", "공장", "manufacturer"]):
         tags.append("원산지·공장")
-    # dedupe and keep allowed only
     return [t for i, t in enumerate(tags) if t in allowed_tags and t not in tags[:i]]
 
 
-def fld_from_aliases(aliases: list, source: str) -> str:
-    for alias in aliases:
-        if alias.startswith(f"{source}."):
-            return alias.split(".", 1)[1]
-    return ""
-
-
 def _filter_mapping_multiple_sources(mapping: dict) -> dict:
-    """Keep only mappings that have entries from 2 or more distinct sources."""
     filtered = {}
     for canonical, aliases in mapping.items():
         sources = set()
