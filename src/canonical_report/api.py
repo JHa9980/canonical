@@ -6,6 +6,7 @@ import uuid
 import shutil
 from pathlib import Path
 from typing import List, Optional
+import boto3
 
 from fastapi import FastAPI, Body, UploadFile, File, Form
 from pydantic import BaseModel
@@ -255,6 +256,7 @@ def api_canonical(
 
     pdf_path = None
     pdf_error = None
+    s3_uri = None
     try:
         outputs_dir = Path(__file__).resolve().parent.parent.parent / "outputs" / "temp"
         outputs_dir.mkdir(parents=True, exist_ok=True)
@@ -263,6 +265,12 @@ def api_canonical(
         stamp = datetime.now().strftime("%Y%m%d_%H%M%S")
         pdf_path = outputs_dir / f"report_{stamp}_{uuid.uuid4().hex[:8]}.pdf"
         reporting.render_pdf_report(consistency, canonical, str(pdf_path), field_tags)
+
+        s3_uri, upload_err = _upload_pdf_to_s3(str(pdf_path), stamp)
+        if upload_err:
+            pdf_error = upload_err
+        else:
+            pdf_path = None
     except Exception as e:
         pdf_path = None
         pdf_error = str(e)
@@ -272,7 +280,7 @@ def api_canonical(
         "consistency": consistency.model_dump(),
         "canonical": canonical.model_dump(),
         "field_tags": field_tags,
-        "pdf_report": str(pdf_path) if pdf_path else None,
+        "pdf_report": s3_uri or (str(pdf_path) if pdf_path else None),
         "pdf_error": pdf_error,
     }
 
@@ -452,3 +460,24 @@ def _filter_mapping_multiple_sources(mapping: dict) -> dict:
         if len(sources) >= 2:
             filtered[canonical] = aliases
     return filtered
+
+
+def _upload_pdf_to_s3(local_path: str, stamp: str) -> tuple[Optional[str], Optional[str]]:
+    """
+    Upload a PDF to S3 if bucket/prefix are configured.
+    Returns (s3_uri, error_message).
+    """
+    bucket = os.getenv("S3_BUCKET")
+    prefix = os.getenv("S3_PREFIX")
+    region = os.getenv("S3_REGION")
+    if not bucket or not prefix or not region:
+        return None, "S3_BUCKET/S3_PREFIX/S3_REGION not set"
+    key = f"{prefix}report_{stamp}_{uuid.uuid4().hex[:8]}.pdf"
+    try:
+        session = boto3.session.Session(region_name=region)
+        s3 = session.client("s3")
+        with open(local_path, "rb") as fh:
+            s3.upload_fileobj(fh, bucket, key, ExtraArgs={"ContentType": "application/pdf"})
+        return f"s3://{bucket}/{key}", None
+    except Exception as e:
+        return None, str(e)
