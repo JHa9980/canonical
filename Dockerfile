@@ -10,13 +10,14 @@ COPY requirements.txt .
 RUN pip install --no-cache-dir --upgrade pip && \
     pip install --no-cache-dir -r requirements.txt
 
+# Install fontconfig so fc-cache is available, then register bundled font
+RUN apt-get update && apt-get install -y --no-install-recommends fontconfig && rm -rf /var/lib/apt/lists/*
 # Copy bundled Nanum Gothic font for PDF rendering
 COPY fonts/NanumGothic.ttf /usr/share/fonts/truetype/custom/NanumGothic.ttf
 RUN fc-cache -fv
 
 COPY src ./src
 COPY configs ./configs
-RUN mkdir -p /app/samples
 
 EXPOSE 8000
 
