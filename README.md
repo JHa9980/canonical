@@ -22,8 +22,6 @@ LLM은 “태깅/부분 추출”에만 사용하고, 비교·병합·보고서 
 - `src/canonical_report/api.py` : FastAPI 엔드포인트(`/extract`, `/consistency`, `/canonical`)  
 - `run_local_report.py` : 로컬 CLI 실행 스크립트(샘플 자동 실행)  
 - `outputs/`  
-  - `per-source/` : per-source 추출 JSON  
-  - `report_*.json` : 정합/캐노니컬 요약  
   - `temp/` : PDF 임시 저장(승인/거절 플로우 시 여기서 삭제 권장)  
 - `examples/outputs/` : 예시 응답 JSON  
 
