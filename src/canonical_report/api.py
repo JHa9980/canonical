@@ -57,7 +57,75 @@ class ConsistencyRequest(BaseModel):
     priority: Optional[List[str]] = None
 
 
-@app.post("/extract")
+extract_example_response = {
+    "per_source_fields": {
+        "lemon_product_base.docx": {"제품명": "레몬탄산음료 베이스"},
+        "product_data.xlsx": {"제품명": "Lemon Sparkling Drink"},
+    },
+    "per_source_provenance": {
+        "lemon_product_base.docx": {"제품명": ["lemon_product_base.docx:paragraph_1"]},
+        "product_data.xlsx": {"제품명": ["product_data.xlsx:sheet_제품COA_기본정보"]},
+    },
+}
+
+consistency_example_response = {
+    "mapping": {"제품명": ["lemon_product_base.docx.제품명", "product_data.xlsx.제품명"]},
+    "consistency": {
+        "status": "INCONSISTENT",
+        "diffs": [
+            {
+                "field": "제품명",
+                "values": {
+                    "lemon_product_base.docx": "레몬탄산음료 베이스",
+                    "product_data.xlsx": "Lemon Sparkling Drink",
+                },
+                "unit_mismatch": False,
+                "suggested_value": "레몬탄산음료 베이스",
+                "rationale": "Chose majority/most frequent value across sources.",
+            }
+        ],
+    },
+}
+
+canonical_example_response = {
+    "mapping": {"제품명": ["lemon_product_base.docx.제품명", "product_data.xlsx.제품명"]},
+    "consistency": consistency_example_response["consistency"],
+    "canonical": {
+        "product_id": None,
+        "schema_version": "v1",
+        "fields": {
+            "제품명": "레몬탄산음료 베이스",
+            "배치번호": "L250101A-EU",
+            "제조일자": "2025-01-01",
+            "유통기한": "2026-01-01",
+        },
+        "provenance": {
+            "제품명": ["lemon_product_base.docx:paragraph_1"],
+            "배치번호": [
+                "product_data.xlsx:sheet_제품COA_기본정보",
+                "product_data.xlsx:sheet_제품규격서_기본정보",
+            ],
+            "제조일자": [
+                "product_data.xlsx:sheet_제품COA_기본정보",
+                "product_data.xlsx:sheet_제품규격서_기본정보",
+            ],
+            "유통기한": [
+                "product_data.xlsx:sheet_제품COA_기본정보",
+                "product_data.xlsx:sheet_제품규격서_기본정보",
+            ],
+        },
+        "resolution_policy": "best_effort",
+    },
+    "field_tags": {"제품명": ["일반 정보"]},
+    "pdf_report": "outputs/temp/report_20251209_ab12cd34.pdf",
+    "pdf_error": None,
+}
+
+
+@app.post(
+    "/extract",
+    responses={200: {"description": "per-source extraction result", "content": {"application/json": {"example": extract_example_response}}}},
+)
 def api_extract(
     req: ExtractRequest = Body(
         ...,
@@ -93,7 +161,10 @@ def api_extract(
     }
 
 
-@app.post("/consistency")
+@app.post(
+    "/consistency",
+    responses={200: {"description": "field mapping and consistency diffs", "content": {"application/json": {"example": consistency_example_response}}}},
+)
 def api_consistency(
     req: ConsistencyRequest = Body(
         ...,
@@ -133,7 +204,10 @@ def api_consistency(
     }
 
 
-@app.post("/canonical")
+@app.post(
+    "/canonical",
+    responses={200: {"description": "canonical record with tags and PDF path", "content": {"application/json": {"example": canonical_example_response}}}},
+)
 def api_canonical(
     req: ConsistencyRequest = Body(
         ...,
