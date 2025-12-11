@@ -2,7 +2,8 @@
 
 from __future__ import annotations
 
-from typing import Callable, Dict, Iterable, List
+from typing import Callable, Dict, Iterable, List, Set
+import re
 import json
 from concurrent.futures import ThreadPoolExecutor, as_completed
 
@@ -33,6 +34,7 @@ def _extract_json_blocks(raw_blocks: List[RawBlock]):
     """
     per_source: Dict[str, Dict[str, object]] = {}
     prov: Dict[str, Dict[str, List[str]]] = {}
+    consumed: Set[str] = set()
     for b in raw_blocks:
         if b.block_type != "text":
             continue
@@ -52,6 +54,7 @@ def _extract_json_blocks(raw_blocks: List[RawBlock]):
             obj = json.loads(candidate)
         except Exception:
             continue
+        consumed.add(b.block_id)
         src = b.source_id
         per_source.setdefault(src, {})
         prov.setdefault(src, {})
@@ -63,17 +66,19 @@ def _extract_json_blocks(raw_blocks: List[RawBlock]):
             # top-level list -> store under a generic key
             per_source[src]["value"] = obj
             prov[src].setdefault("value", []).append(f"{src}:{b.block_id}")
-    return per_source, prov
+    return per_source, prov, consumed
 
 
 def _merge_xlsx_tables(raw_blocks: List[RawBlock], per_source: Dict[str, Dict[str, object]], prov: Dict[str, Dict[str, List[str]]]):
     """
-    Add raw xlsx sheet tables into per_source as-is to ensure all sheet data is available without LLM.
-    For 2-column sheets (name/value), convert to dict; else keep rows.
+    Add raw table blocks into per_source as-is to ensure structured data is available without LLM.
+    For 2-column tables (name/value), convert to dict; else keep rows.
     Key: block_id (e.g., sheet_<sheetname>)
     """
     for b in raw_blocks:
-        if b.file_type != "xlsx" or b.block_type != "table":
+        if b.block_type != "table":
+            continue
+        if b.file_type not in ("xlsx", "docx", "pptx", "pdf"):
             continue
         src = b.source_id
         per_source.setdefault(src, {})
@@ -125,6 +130,76 @@ def _run_llm_parallel(prompts: List[str], llm_fn: LLMFn, max_workers: int = 8) -
             idx = future_to_idx[future]
             results[idx] = future.result()
     return results
+
+
+def _extract_key_value_lines(
+    raw_blocks: List[RawBlock],
+    skip_block_ids: Set[str] | None = None,
+    skip_sources: Set[str] | None = None,
+):
+    """
+    Extract simple key/value pairs from text blocks (e.g., 'Name: Value', 'Key\tValue').
+    """
+    per_source: Dict[str, Dict[str, object]] = {}
+    prov: Dict[str, Dict[str, List[str]]] = {}
+    patterns = [
+        re.compile(r"^\s*([^:\-\t]{1,80}?)\s*[:\-\u2013]\s*(.+)$"),
+        re.compile(r"^\s*([^\t]{1,80}?)\t+(.+)$"),
+    ]
+    for b in raw_blocks:
+        if b.block_type != "text":
+            continue
+        if skip_block_ids and b.block_id in skip_block_ids:
+            continue
+        if skip_sources and b.source_id in skip_sources:
+            continue
+        src = b.source_id
+        for line in (b.text or "").splitlines():
+            text = line.strip()
+            if not text:
+                continue
+            if text.startswith(("{", "[", "}", "]")):
+                continue
+            if re.match(r'^\s*"[^\"]+"\s*[:\[]', text):
+                continue
+            matched = None
+            for pat in patterns:
+                m = pat.match(text)
+                if m:
+                    matched = m
+                    break
+            if not matched:
+                continue
+            key = matched.group(1).strip()
+            value = matched.group(2).strip()
+            if not key or not value:
+                continue
+            per_source.setdefault(src, {})
+            prov.setdefault(src, {})
+            if not _is_effective_value(per_source[src].get(key)):
+                per_source[src][key] = value
+            prov[src].setdefault(key, []).append(f"{src}:{b.block_id}")
+    return per_source, prov
+
+
+def _merge_field_maps(
+    base_fields: Dict[str, Dict[str, object]],
+    base_prov: Dict[str, Dict[str, List[str]]],
+    extra_fields: Dict[str, Dict[str, object]],
+    extra_prov: Dict[str, Dict[str, List[str]]],
+):
+    """
+    Merge extra_fields into base_fields without overriding effective existing values.
+    """
+    for src, fields in extra_fields.items():
+        rec = base_fields.setdefault(src, {})
+        prov = base_prov.setdefault(src, {})
+        for key, val in fields.items():
+            if not _is_effective_value(val):
+                continue
+            if not _is_effective_value(rec.get(key)):
+                rec[key] = val
+            prov.setdefault(key, []).extend(extra_prov.get(src, {}).get(key, []) or [])
 
 
 def run_pipeline(
@@ -183,14 +258,28 @@ def extract_per_file(
     """Ingest -> tag -> extract; return per-source fields/provenance without consistency/canonical merge."""
     # 1) Ingestion
     raw_blocks = ingestion.ingest_documents(file_paths)
-    block_map = {b.block_id: b for b in raw_blocks}
-    json_fields, json_prov = _extract_json_blocks(raw_blocks)
+    json_fields, json_prov, json_consumed = _extract_json_blocks(raw_blocks)
     _merge_xlsx_tables(raw_blocks, json_fields, json_prov)
+    json_sources = set(json_fields.keys())
+    kv_fields, kv_prov = _extract_key_value_lines(
+        raw_blocks, skip_block_ids=json_consumed, skip_sources=json_sources
+    )
+    _merge_field_maps(json_fields, json_prov, kv_fields, kv_prov)
+
+    # exclude structured xlsx tables and JSON-consumed/source blocks from LLM tagging/extraction
+    llm_blocks = [
+        b
+        for b in raw_blocks
+        if not (b.file_type == "xlsx" and b.block_type == "table")
+        and b.block_id not in json_consumed
+        and b.source_id not in json_sources
+    ]
+    block_map = {b.block_id: b for b in llm_blocks}
 
     # 2) Tagging
     schemas = structuring.load_section_schemas(schemas_path)
     labels = schemas.keys()
-    tag_prompts = structuring.build_tagging_prompts(raw_blocks, labels)
+    tag_prompts = structuring.build_tagging_prompts(llm_blocks, labels)
     tag_responses = _run_llm_parallel([p.prompt for p in tag_prompts], tagging_llm)
     tagged_blocks: List[TaggedBlock] = [
         structuring.parse_tagging_response(resp) for resp in tag_responses

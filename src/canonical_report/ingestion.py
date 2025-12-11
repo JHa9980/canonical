@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 from typing import Iterable, List
+import re
 
 from .models import Location, RawBlock
 
@@ -133,6 +134,101 @@ def ingest_docx(path: str, source_id: str) -> List[RawBlock]:
     return blocks
 
 
+def ingest_pdf(path: str, source_id: str) -> List[RawBlock]:
+    fitz = _require_module("fitz")
+    doc = fitz.open(path)
+    blocks: List[RawBlock] = []
+    for page_idx in range(len(doc)):
+        page = doc[page_idx]
+        loc = Location(page=page_idx + 1)
+        # full page text block to allow JSON or multi-block parsing
+        try:
+            full_text = (page.get_text() or "").strip()
+            if full_text:
+                blocks.append(
+                    RawBlock(
+                        source_id=source_id,
+                        file_type="pdf",
+                        block_id=f"page{page_idx + 1}_full_text",
+                        block_type="text",
+                        text=full_text,
+                        location=loc,
+                    )
+                )
+        except Exception:
+            pass
+        try:
+            text_blocks = page.get_text("blocks") or []
+        except Exception:
+            text_blocks = []
+        for blk_idx, blk in enumerate(text_blocks, start=1):
+            if len(blk) < 5:
+                continue
+            text = (blk[4] or "").strip()
+            if not text:
+                continue
+            blocks.append(
+                RawBlock(
+                    source_id=source_id,
+                    file_type="pdf",
+                    block_id=f"page{page_idx + 1}_block{blk_idx}_text",
+                    block_type="text",
+                    text=text,
+                    location=loc,
+                )
+            )
+        tables = []
+        try:
+            tables = page.find_tables()
+        except Exception:
+            tables = []
+        for tbl_idx, tbl in enumerate(tables, start=1):
+            try:
+                data = tbl.extract()
+                header = data.headers or []
+                rows = data.rows or []
+                merged_rows = []
+                if header:
+                    merged_rows.append([("" if h is None else str(h)).strip() for h in header])
+                for row in rows:
+                    merged_rows.append([("" if c is None else str(c)).strip() for c in row])
+                blocks.append(
+                    RawBlock(
+                        source_id=source_id,
+                        file_type="pdf",
+                        block_id=f"page{page_idx + 1}_table{tbl_idx}",
+                        block_type="table",
+                        rows=merged_rows,
+                        location=loc,
+                    )
+                )
+            except Exception:
+                continue
+    return blocks
+
+
+def ingest_txt(path: str, source_id: str) -> List[RawBlock]:
+    blocks: List[RawBlock] = []
+    with open(path, "r", encoding="utf-8", errors="ignore") as fh:
+        content = fh.read()
+    paragraphs = re.split(r"\n\s*\n", content)
+    for idx, para in enumerate(paragraphs, start=1):
+        text = para.strip()
+        if not text:
+            continue
+        blocks.append(
+            RawBlock(
+                source_id=source_id,
+                file_type="txt",
+                block_id=f"paragraph_{idx}",
+                block_type="text",
+                text=text,
+                location=Location(paragraph_index=idx),
+            )
+        )
+    return blocks
+
+
 def ingest_documents(paths: Iterable[str]) -> List[RawBlock]:
     """Dispatch ingestion based on file extension."""
     all_blocks: List[RawBlock] = []
@@ -148,6 +244,10 @@ def ingest_documents(paths: Iterable[str]) -> List[RawBlock]:
             all_blocks.extend(ingest_xlsx(path, source_id))
         elif ext in (".docx",):
             all_blocks.extend(ingest_docx(path, source_id))
+        elif ext in (".pdf",):
+            all_blocks.extend(ingest_pdf(path, source_id))
+        elif ext in (".txt",):
+            all_blocks.extend(ingest_txt(path, source_id))
         else:
             raise ValueError(f"Unsupported file type: {path}")
     return all_blocks

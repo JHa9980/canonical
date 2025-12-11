@@ -8,7 +8,7 @@ from pathlib import Path
 from typing import List, Optional
 import boto3
 
-from fastapi import FastAPI, Body, UploadFile, File, Form
+from fastapi import FastAPI, Body, UploadFile, File, Form, HTTPException
 from pydantic import BaseModel
 from dotenv import load_dotenv
 from openai import OpenAI
@@ -130,25 +130,29 @@ canonical_example_response = {
     },
 )
 def api_extract(
-    files: List[UploadFile] = File(..., description="Upload PPTX/XLSX/DOCX files"),
+    files: List[UploadFile] = File(..., description="Upload PPTX/XLSX/DOCX/PDF/TXT files"),
     schemas_path: str = Form("configs/sections.yaml"),
 ):
     temp_dir = Path(__file__).resolve().parent.parent.parent / "outputs" / "uploads"
-    temp_dir.mkdir(parents=True, exist_ok=True)
+    batch_dir = temp_dir / uuid.uuid4().hex[:8]
+    batch_dir.mkdir(parents=True, exist_ok=True)
     saved_paths = []
     for f in files:
         fname = f.filename or "upload"
-        dest = temp_dir / f"{uuid.uuid4().hex[:8]}_{fname}"
+        dest = batch_dir / fname
         with open(dest, "wb") as out:
             shutil.copyfileobj(f.file, out)
         saved_paths.append(str(dest))
 
-    extracted = extract_per_file(
-        file_paths=saved_paths,
-        schemas_path=schemas_path,
-        tagging_llm=gpt_json,
-        extraction_llm=gpt_json,
-    )
+    try:
+        extracted = extract_per_file(
+            file_paths=saved_paths,
+            schemas_path=schemas_path,
+            tagging_llm=gpt_json,
+            extraction_llm=gpt_json,
+        )
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
     return {
         "per_source_fields": extracted["per_source_fields"],
         "per_source_provenance": extracted["per_source_provenance"],
