@@ -321,15 +321,12 @@ def render_pdf_report(
     pdf.cell(PAGE_WIDTH, 8, _txt(status_text), ln=1, fill=True)
     pdf.set_fill_color(255, 255, 255)
     pdf.set_text_color(0, 0, 0)
-    pdf.ln(3)
-
     pdf.ln(2)
     # avoid clipping at page bottom for the consistency block
     if pdf.get_y() + 30 > pdf.page_break_trigger:
         pdf.add_page()
     # Consistency summary (placed after canonical for readability)
-    _hline()
-    pdf.ln(2)
+    pdf.ln(1)
     _set_font("B", FONT_BIG)
     pdf.set_x(pdf.l_margin)
     pdf.cell(PAGE_WIDTH, 8, _txt("정합성 상세"), ln=1)
