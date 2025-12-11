@@ -212,7 +212,20 @@ def render_pdf_report(
         if field_tags and field in field_tags:
             tags = field_tags[field]
             if isinstance(tags, list) and tags:
+                # Simple field with direct tags
                 meta_info.append(f"<font color='#2980B9'><b>[태그]</b></font> {', '.join(tags)}")
+            elif isinstance(tags, dict) and tags:
+                # Complex field with nested tags per key
+                meta_info.append(f"<font color='#2980B9'><b>[태그]</b></font>")
+                for sub_key, sub_tags in tags.items():
+                    if isinstance(sub_tags, list) and sub_tags:
+                        joined_sub = ", ".join(sub_tags)
+                        meta_info.append(f"&nbsp;&nbsp;{sub_key}: {joined_sub}")
+                    elif isinstance(sub_tags, list): # Empty list
+                        pass
+                    else: 
+                        # Fallback for unexpected structure
+                        meta_info.append(f"&nbsp;&nbsp;{sub_key}: {sub_tags}")
                 
         prov = canonical.provenance.get(field, [])
         if prov:
