@@ -103,24 +103,31 @@ def render_pdf_report(
         # fallback: strip unsupported chars to avoid exceptions
         return text.encode("latin-1", errors="replace").decode("latin-1")
 
+    def _render_dict(d: dict, prefix: str = "") -> List[str]:
+        lines = []
+        for k, v in d.items():
+            if isinstance(v, dict):
+                lines.append(f"{prefix}{k}:")
+                lines.extend(_render_dict(v, prefix=f"{prefix}    "))
+            elif isinstance(v, list):
+                lines.append(f"{prefix}{k}:")
+                lines.extend(_render_value_lines(v, prefix=f"{prefix}    "))
+            else:
+                lines.append(f"{prefix}{k}: {v}")
+        return lines
+
     def _render_value_lines(val, prefix: str = "") -> List[str]:
         lines = []
         if isinstance(val, list):
             if all(isinstance(x, dict) for x in val):
                 for idx, row in enumerate(val, 1):
                     lines.append(f"{prefix}- 항목 {idx}:")
-                    for k, v in row.items():
-                        lines.extend(_render_value_lines(v, prefix=f"{prefix}    {k}: "))
+                    lines.extend(_render_dict(row, prefix=f"{prefix}    "))
             else:
                 joined = ", ".join(str(x) for x in val)
                 lines.append(f"{prefix}- {joined}")
         elif isinstance(val, dict):
-            for k, v in val.items():
-                if isinstance(v, (dict, list)):
-                    lines.append(f"{prefix}{k}:")
-                    lines.extend(_render_value_lines(v, prefix=f"{prefix}    "))
-                else:
-                    lines.append(f"{prefix}{k}: {v}")
+            lines.extend(_render_dict(val, prefix=prefix))
         else:
             lines.append(f"{prefix}{val}")
         return lines
@@ -207,6 +214,9 @@ def render_pdf_report(
                 _write_wrapped(f"    - {p}", h=5)
 
     pdf.ln(4)
+    # avoid clipping at page bottom for the consistency block
+    if pdf.get_y() + 30 > pdf.page_break_trigger:
+        pdf.add_page()
     # Consistency summary (placed after canonical for readability)
     _set_font("B", FONT_BIG)
     pdf.set_x(pdf.l_margin)
@@ -231,7 +241,8 @@ def render_pdf_report(
             if diff.rationale:
                 _write_wrapped(f"  선택 이유: {diff.rationale}", h=5)
     else:
-        pdf.multi_cell(PAGE_WIDTH, 7, _txt("불일치 없음"))
+        _set_font(size=FONT_BODY)
+        pdf.multi_cell(PAGE_WIDTH, 7, _txt("모든 필드가 일치했습니다."))
 
     pdf.output(output_path)
 
