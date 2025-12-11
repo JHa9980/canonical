@@ -51,6 +51,7 @@ def _register_font() -> str:
         candidates = [
             r"C:\\Windows\\Fonts\\NanumGothic.ttf",
             r"/usr/share/fonts/truetype/nanum/NanumGothic.ttf",
+            r"/usr/share/fonts/truetype/custom/NanumGothic.ttf", # Added Docker path
         ]
         for c in candidates:
             if os.path.exists(c):
