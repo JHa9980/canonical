@@ -259,13 +259,18 @@ def api_canonical(
 
     canonical = merge_canonical(merged_records, provenance_map=merged_prov, tolerance=req.tolerance, priority=req.priority)
     field_tags = _llm_tag_fields(canonical.fields, gpt_json)
-    pref_order_diffs = _order_keys_by_field_order(canonical.fields.keys(), schemas)
-    consistency = _sort_diffs(consistency, pref_order_diffs)
-    pref_order_mapping = _order_keys_by_field_order(
-        list(canonical.fields.keys()) + list(mapping_filtered.keys()), schemas
-    )
-    mapping_filtered = _order_dict_by_pref(mapping_filtered, pref_order_mapping)
-    field_tags = _order_dict_by_pref(field_tags, pref_order_mapping)
+    final_provenance = req.field_source_provenance or _field_source_index(psf)
+
+    # Create a master key order and apply it consistently across all relevant fields
+    all_keys = set(canonical.fields.keys()) | set(mapping_filtered.keys()) | set(field_tags.keys()) | set(final_provenance.keys())
+    master_order = _preferred_field_order({k: None for k in all_keys}, schemas)
+
+    canonical.fields = _ordered_dict(canonical.fields, master_order)
+    consistency = _sort_diffs(consistency, master_order)
+    mapping_filtered = _order_dict_by_pref(mapping_filtered, master_order)
+    field_tags = _order_dict_by_pref(field_tags, master_order)
+    final_provenance = _ordered_dict(final_provenance, master_order)
+
 
     pdf_path = None
     pdf_error = None
@@ -292,16 +297,15 @@ def api_canonical(
         pdf_path = None
         pdf_error = str(e)
 
+    # Payload is now created from the already-sorted canonical object
     canonical_payload = canonical.model_dump()
     canonical_payload.pop("provenance", None)  # remove block-level provenance from canonical payload
-    pref_order = _preferred_field_order(canonical_payload.get("fields", {}), schemas)
-    canonical_payload["fields"] = _ordered_dict(canonical_payload.get("fields", {}), pref_order)
 
     return {
         "mapping": mapping_filtered,
         "consistency": consistency.model_dump(),
         "canonical": canonical_payload,
-        "provenance": req.field_source_provenance or _field_source_index(psf),
+        "provenance": final_provenance,
         "field_tags": field_tags,
         "pdf_report": s3_uri or (str(pdf_path) if pdf_path else None),
         "pdf_error": pdf_error,
