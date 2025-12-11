@@ -11,14 +11,14 @@
       "lemon_product_base.txt.배합표"
     ],
     "제품명": [
-      "lemon_product_base.docx:.제품기본정보",
-      "lemon_product_base.pdf:.제품기본정보",
-      "lemon_product_base.txt:.제품기본정보",
-      "product_data.xlsx:.제품COA_기본정보"
+      "lemon_product_base.docx.제품기본정보",
+      "lemon_product_base.pdf.제품기본정보",
+      "lemon_product_base.txt.제품기본정보",
+      "product_data.xlsx.제품COA_기본정보"
     ],
     "원료규격_테이블": [
-      "consistency_check.docx:.원료규격서목록",
-      "lemon_ingredients.pptx:.원료규격서목록"
+      "consistency_check.docx.원료규격서목록",
+      "lemon_ingredients.pptx.원료규격서목록"
     ],
     "원료규격서목록": [
       "consistency_check.docx.원료규격서목록",
@@ -50,20 +50,6 @@
       {
         "field": "원료규격서목록",
         "values": {
-          "consistency_check.docx": [
-            {
-              "성분규격": {
-                "순도_퍼센트_min": 99.5,
-                "수분_퍼센트_max": 20.5,
-                "pH_1percent_solution": "2.1 ~ 2.4"
-              },
-              "원료코드_내부": "ING-004"
-            },
-            {
-              "GMO여부": true,
-              "원료코드_내부": "ING-002"
-            }
-          ],
           "lemon_ingredients.pptx": [
             {
               "성분규격": {
@@ -71,11 +57,25 @@
                 "수분_퍼센트_max": 0.5,
                 "pH_1percent_solution": "2.1 ~ 2.4"
               },
-              "원료코드_내부": "ING-004"
+              "원료표준명_영문": "Citric acid"
             },
             {
               "GMO여부": false,
-              "원료코드_내부": "ING-002"
+              "원료표준명_영문": "Sugar"
+            }
+          ],
+          "consistency_check.docx": [
+            {
+              "성분규격": {
+                "순도_퍼센트_min": 99.5,
+                "수분_퍼센트_max": 20.5,
+                "pH_1percent_solution": "2.1 ~ 2.4"
+              },
+              "원료표준명_영문": "Citric acid"
+            },
+            {
+              "GMO여부": true,
+              "원료표준명_영문": "Sugar"
             }
           ]
         },
@@ -84,14 +84,14 @@
           {
             "성분규격": {
               "순도_퍼센트_min": 99.5,
-              "수분_퍼센트_max": 20.5,
+              "수분_퍼센트_max": 0.5,
               "pH_1percent_solution": "2.1 ~ 2.4"
             },
-            "원료코드_내부": "ING-004"
+            "원료표준명_영문": "Citric acid"
           },
           {
-            "GMO여부": true,
-            "원료코드_내부": "ING-002"
+            "GMO여부": false,
+            "원료표준명_영문": "Sugar"
           }
         ],
         "rationale": "Chose majority/most frequent value across sources."

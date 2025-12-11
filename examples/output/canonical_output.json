@@ -10,19 +10,26 @@
       "lemon_product_base.pdf.배합표",
       "lemon_product_base.txt.배합표"
     ],
-    "제품명": [
-      "lemon_product_base.docx.제품기본정보",
-      "lemon_product_base.pdf.제품기본정보",
-      "lemon_product_base.txt.제품기본정보",
-      "product_data.xlsx.제품COA_기본정보"
-    ],
-    "원료규격_테이블": [
-      "consistency_check.docx.원료규격서목록",
-      "lemon_ingredients.pptx.원료규격서목록"
-    ],
     "원료규격서목록": [
       "consistency_check.docx.원료규격서목록",
       "lemon_ingredients.pptx.원료규격서목록"
+    ],
+    "제품명": [
+      "lemon_product_base.docx.fields.제품기본정보",
+      "lemon_product_base.pdf.fields.제품기본정보",
+      "lemon_product_base.txt.fields.제품기본정보",
+      "product_data.xlsx.fields.제품COA_기본정보",
+      "product_data.xlsx.fields.제품규격서_기본정보"
+    ],
+    "배치번호": [
+      "lemon_product_base.docx.fields.배합표",
+      "lemon_product_base.pdf.fields.배합표",
+      "lemon_product_base.txt.fields.배합표",
+      "product_data.xlsx.fields.규격서_의무항목"
+    ],
+    "원료규격_테이블": [
+      "consistency_check.docx.fields.원료규격서목록",
+      "lemon_ingredients.pptx.fields.원료규격서목록"
     ]
   },
   "consistency": {
@@ -50,20 +57,6 @@
       {
         "field": "원료규격서목록",
         "values": {
-          "consistency_check.docx": [
-            {
-              "성분규격": {
-                "순도_퍼센트_min": 99.5,
-                "수분_퍼센트_max": 20.5,
-                "pH_1percent_solution": "2.1 ~ 2.4"
-              },
-              "원료코드_내부": "ING-004"
-            },
-            {
-              "GMO여부": true,
-              "원료코드_내부": "ING-002"
-            }
-          ],
           "lemon_ingredients.pptx": [
             {
               "성분규격": {
@@ -71,11 +64,25 @@
                 "수분_퍼센트_max": 0.5,
                 "pH_1percent_solution": "2.1 ~ 2.4"
               },
-              "원료코드_내부": "ING-004"
+              "원료표준명_영문": "Citric acid"
             },
             {
               "GMO여부": false,
-              "원료코드_내부": "ING-002"
+              "원료표준명_영문": "Sugar"
+            }
+          ],
+          "consistency_check.docx": [
+            {
+              "성분규격": {
+                "순도_퍼센트_min": 99.5,
+                "수분_퍼센트_max": 20.5,
+                "pH_1percent_solution": "2.1 ~ 2.4"
+              },
+              "원료표준명_영문": "Citric acid"
+            },
+            {
+              "GMO여부": true,
+              "원료표준명_영문": "Sugar"
             }
           ]
         },
@@ -84,14 +91,14 @@
           {
             "성분규격": {
               "순도_퍼센트_min": 99.5,
-              "수분_퍼센트_max": 20.5,
+              "수분_퍼센트_max": 0.5,
               "pH_1percent_solution": "2.1 ~ 2.4"
             },
-            "원료코드_내부": "ING-004"
+            "원료표준명_영문": "Citric acid"
           },
           {
-            "GMO여부": true,
-            "원료코드_내부": "ING-002"
+            "GMO여부": false,
+            "원료표준명_영문": "Sugar"
           }
         ],
         "rationale": "Chose majority/most frequent value across sources."
@@ -177,7 +184,7 @@
           "원료표준명_영문": "Sugar",
           "CAS_NO": "57-50-1",
           "알레르기정보": null,
-          "GMO여부": true,
+          "GMO여부": false,
           "할랄여부": true,
           "코셔여부": true,
           "유기농인증여부": false,
@@ -203,7 +210,7 @@
           "코셔여부": true,
           "성분규격": {
             "순도_퍼센트_min": 99.5,
-            "수분_퍼센트_max": 20.5,
+            "수분_퍼센트_max": 0.5,
             "pH_1percent_solution": "2.1 ~ 2.4"
           },
           "중금속기준": {
@@ -257,7 +264,6 @@
         }
       ],
       "영양성분_분석결과": {
-        "항목": "값",
         "기준": "100mL",
         "에너지_kJ": 142,
         "에너지_kcal": 34,
@@ -270,7 +276,6 @@
         "나트륨_mg": 10
       },
       "규격서_선택항목": {
-        "항목": "값",
         "mono_unsaturates": null,
         "polyunsaturates": null,
         "polyols": null,
@@ -279,7 +284,6 @@
         "vitamins_minerals": null
       },
       "규격서_의무항목": {
-        "항목": "값",
         "기준": "100 mL",
         "에너지_kJ": 142,
         "에너지_kcal": 34,
@@ -307,10 +311,6 @@
     "resolution_policy": "best_effort"
   },
   "provenance": {
-    "원료규격서목록": [
-      "consistency_check.docx",
-      "lemon_ingredients.pptx"
-    ],
     "제품기본정보": [
       "lemon_product_base.docx",
       "lemon_product_base.pdf",
@@ -321,8 +321,9 @@
       "lemon_product_base.pdf",
       "lemon_product_base.txt"
     ],
-    "제품COA_기본정보": [
-      "product_data.xlsx:sheet_제품COA_기본정보"
+    "원료규격서목록": [
+      "consistency_check.docx",
+      "lemon_ingredients.pptx"
     ],
     "일반분석": [
       "product_data.xlsx:sheet_일반분석"
@@ -333,14 +334,17 @@
     "영양성분_분석결과": [
       "product_data.xlsx:sheet_영양성분_분석결과"
     ],
-    "제품규격서_기본정보": [
-      "product_data.xlsx:sheet_제품규격서_기본정보"
+    "규격서_선택항목": [
+      "product_data.xlsx:sheet_규격서_선택항목"
     ],
     "규격서_의무항목": [
       "product_data.xlsx:sheet_규격서_의무항목"
     ],
-    "규격서_선택항목": [
-      "product_data.xlsx:sheet_규격서_선택항목"
+    "제품COA_기본정보": [
+      "product_data.xlsx:sheet_제품COA_기본정보"
+    ],
+    "제품규격서_기본정보": [
+      "product_data.xlsx:sheet_제품규격서_기본정보"
     ]
   },
   "field_tags": {
@@ -352,6 +356,20 @@
       "원산지·공장",
       "알레르겐"
     ],
+    "원료규격서목록": {
+      "ING-002": [
+        "일반 정보",
+        "영양·단위"
+      ],
+      "ING-004": [
+        "일반 정보",
+        "영양·단위"
+      ],
+      "ING-005": [
+        "일반 정보",
+        "영양·단위"
+      ]
+    },
     "일반분석": {
       "pH": [
         "영양·단위",
@@ -370,36 +388,21 @@
         "영양·단위"
       ]
     },
-    "규격서_선택항목": [
-      "영양·단위"
-    ],
-    "규격서_의무항목": [
-      "영양·단위"
-    ],
     "영양성분_분석결과": [
       "영양·단위"
     ],
-    "원료규격서목록": {
-      "ING-002": [
-        "일반 정보",
-        "영양·단위"
-      ],
-      "ING-004": [
-        "일반 정보",
-        "영양·단위"
-      ],
-      "ING-005": [
-        "일반 정보",
-        "영양·단위"
-      ]
-    },
+    "규격서_선택항목": [],
+    "규격서_의무항목": [
+      "영양·단위"
+    ],
     "제품COA_기본정보": [
       "표기·기한"
     ],
     "제품규격서_기본정보": [
-      "일반 정보"
+      "일반 정보",
+      "영양·단위"
     ]
   },
-  "pdf_report": "s3://skala25a/skala2/labelable/canonical-report/report_20251211_150554_adebdd4c.pdf",
+  "pdf_report": "s3://skala25a/skala2/labelable/canonical-report/report_20251211_170823_b5127b96.pdf",
   "pdf_error": null
 }

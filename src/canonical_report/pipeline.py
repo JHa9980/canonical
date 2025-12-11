@@ -137,11 +137,23 @@ def _merge_xlsx_tables(raw_blocks: List[RawBlock], per_source: Dict[str, Dict[st
         if rows and all(len(r) == 2 for r in rows):
             try:
                 mapped = {}
-                for r in rows:
+                header_keywords = {"항목", "item", "field", "구분", "key"}
+                value_keywords = {"값", "value", "내용", "val"}
+                
+                for idx, r in enumerate(rows):
                     key = r[0]
                     val = r[1] if len(r) > 1 else None
                     if key in (None, ""):
                         raise ValueError
+                    
+                    # Heuristic: Skip header row if it looks like metadata
+                    # Only check the first row
+                    if idx == 0:
+                        s_key = str(key).strip().lower()
+                        s_val = str(val).strip().lower() if val else ""
+                        if s_key in header_keywords and (not s_val or s_val in value_keywords):
+                            continue
+
                     mapped[str(key)] = val
                 per_source[src].setdefault(clean_key, mapped)
                 dict_mode = True

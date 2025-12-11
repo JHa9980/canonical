@@ -1,9 +1,19 @@
-"""Reporting utilities: build human-readable summaries and output artifacts."""
+"""Reporting utilities: build human-readable summaries and output artifacts using ReportLab."""
 
 from __future__ import annotations
 
 import json
-from typing import List, Dict, Optional, Iterable
+import os
+from pathlib import Path
+from typing import List, Dict, Optional, Iterable, Any
+
+from reportlab.lib import colors
+from reportlab.lib.pagesizes import A4
+from reportlab.lib.styles import getSampleStyleSheet, ParagraphStyle
+from reportlab.lib.units import mm
+from reportlab.pdfbase import pdfmetrics
+from reportlab.pdfbase.ttfonts import TTFont
+from reportlab.platypus import SimpleDocTemplate, Paragraph, Spacer, Table, TableStyle, KeepTogether, LongTable
 
 from .models import CanonicalRecord, ConsistencyResult
 
@@ -28,6 +38,33 @@ def build_field_order_from_schemas(schemas: Dict[str, Dict]) -> List[str]:
                 order.append(f)
                 seen.add(f)
     return order
+
+
+def _register_font() -> str:
+    """Registers the NanumGothic font and returns the font name."""
+    font_name = "NanumGothic"
+    # Try to locate the font in typical project locations
+    base_dir = Path(__file__).resolve().parent.parent.parent
+    font_path = base_dir / "fonts" / "NanumGothic.ttf"
+    
+    if not font_path.exists():
+        candidates = [
+            r"C:\\Windows\\Fonts\\NanumGothic.ttf",
+            r"/usr/share/fonts/truetype/nanum/NanumGothic.ttf",
+        ]
+        for c in candidates:
+            if os.path.exists(c):
+                font_path = Path(c)
+                break
+    
+    if font_path.exists():
+        try:
+            pdfmetrics.registerFont(TTFont(font_name, str(font_path)))
+            return font_name
+        except Exception:
+            pass
+            
+    return "Helvetica"
 
 
 def render_text_report(
@@ -61,360 +98,595 @@ def render_pdf_report(
     field_tags: Optional[Dict[str, object]] = None,
 ):
     """
-    Render a simple human-friendly PDF report.
+    Render a human-friendly PDF report using ReportLab.
     """
-    try:
-        from fpdf import FPDF
-    except ImportError as e:
-        raise ImportError("fpdf2 is required for PDF rendering. Install from requirements.txt") from e
+    font_name = _register_font()
+    
+    doc = SimpleDocTemplate(
+        output_path,
+        pagesize=A4,
+        rightMargin=15 * mm,
+        leftMargin=15 * mm,
+        topMargin=10 * mm,  # Reduced margins
+        bottomMargin=10 * mm
+    )
+    
+    styles = getSampleStyleSheet()
+    
+    # Define Custom Styles
+    style_title = ParagraphStyle(
+        'CustomTitle',
+        parent=styles['Title'],
+        fontName=font_name,
+        fontSize=24,
+        leading=30,
+        spaceAfter=10,
+        textColor=colors.HexColor("#2C3E50")
+    )
+    
+    style_h2 = ParagraphStyle(
+        'CustomH2',
+        parent=styles['Heading2'],
+        fontName=font_name,
+        fontSize=16,
+        leading=20,
+        spaceBefore=15,
+        spaceAfter=10,
+        textColor=colors.HexColor("#34495E"),
+        borderPadding=5,
+        borderColor=colors.HexColor("#BDC3C7"),
+        borderWidth=0,
+        backColor=None
+    )
 
-    # Try to load a Unicode font (system installed or bundled) so that Korean/Unicode renders correctly.
-    def _choose_font():
-        from pathlib import Path
+    style_normal = ParagraphStyle(
+        'CustomNormal',
+        parent=styles['Normal'],
+        fontName=font_name,
+        fontSize=10,
+        leading=14
+    )
+    
+    style_cell = ParagraphStyle(
+        'CellText',
+        parent=styles['Normal'],
+        fontName=font_name,
+        fontSize=9,
+        leading=13
+    )
 
-        candidates = [
-            r"C:\Windows\Fonts\malgun.ttf",
-            r"C:\Windows\Fonts\malgunbd.ttf",
-            r"C:\Windows\Fonts\NanumGothic.ttf",
-            r"C:\Windows\Fonts\NanumGothicBold.ttf",
-            r"C:\Windows\Fonts\gulim.ttc",
-            r"/usr/share/fonts/truetype/custom/NanumGothic.ttf",
-            r"/usr/share/fonts/truetype/nanum/NanumGothic.ttf",
-            r"/usr/share/fonts/truetype/nanum/NanumGothicBold.ttf",
-            r"/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
-            r"/usr/share/fonts/truetype/noto/NotoSansCJK-Regular.ttc",
-        ]
-        for p in candidates:
-            if Path(p).exists():
-                return Path(p)
-        return None
-
-    font_path = _choose_font()
-    font_family = "Helvetica"
-
-    pdf = FPDF()
-    pdf.set_auto_page_break(auto=True, margin=12)
-    pdf.set_left_margin(10)
-    pdf.set_right_margin(10)
-    pdf.add_page()
-    PAGE_WIDTH = pdf.w - pdf.l_margin - pdf.r_margin
-    if font_path:
-        font_family = "UniFont"
-        # register once for normal/bold (using same TTF)
-        pdf.add_font(font_family, "", str(font_path), uni=True)
-        pdf.add_font(font_family, "B", str(font_path), uni=True)
-    # Helpers to avoid font errors with non-Unicode fonts
-    # use small-ish fonts to maximize available width
-    FONT_TITLE = 16
-    FONT_BIG = 13
-    FONT_BODY = 10
-    FONT_SUB = 8
-
-    def _set_font(style: str = "", size: int = FONT_BODY):
-        try:
-            pdf.set_font(font_family, style, size)
-        except Exception:
-            pdf.set_font("Helvetica", style, size)
-
-    def _txt(text: str) -> str:
-        if font_path:
-            return text
-        # fallback: strip unsupported chars to avoid exceptions
-        return text.encode("latin-1", errors="replace").decode("latin-1")
-
-    def _render_dict(d: dict, prefix: str = "") -> List[str]:
-        lines = []
-        for k, v in d.items():
-            if isinstance(v, dict):
-                lines.append(f"{prefix}{k}:")
-                lines.extend(_render_dict(v, prefix=f"{prefix}    "))
-            elif isinstance(v, list):
-                lines.append(f"{prefix}{k}:")
-                lines.extend(_render_value_lines(v, prefix=f"{prefix}    "))
-            else:
-                lines.append(f"{prefix}{k}: {v}")
-        return lines
-
-    def _render_value_lines(val, prefix: str = "") -> List[str]:
-        lines = []
-        if isinstance(val, list):
-            if all(isinstance(x, dict) for x in val):
-                for idx, row in enumerate(val, 1):
-                    lines.append(f"{prefix}- row {idx}:")
-                    lines.extend(_render_dict(row, prefix=f"{prefix}    "))
-            else:
-                joined = ", ".join(str(x) for x in val)
-                lines.append(f"{prefix}- {joined}")
-        elif isinstance(val, dict):
-            lines.extend(_render_dict(val, prefix=prefix))
-        else:
-            lines.append(f"{prefix}{val}")
-        return lines
-
-    def _write_wrapped(text: str, h: int = 5):
-        # break overly long tokens to avoid width errors; allow longer lines to reduce wrapping
-        max_len = 150
-        for raw_line in text.splitlines():
-            line = raw_line
-            while len(line) > max_len:
-                chunk, line = line[:max_len], line[max_len:]
-                pdf.set_x(pdf.l_margin)
-                pdf.multi_cell(PAGE_WIDTH, h, _txt(chunk))
-            pdf.set_x(pdf.l_margin)
-            pdf.multi_cell(PAGE_WIDTH, h, _txt(line if line else " "))
-            pdf.set_x(pdf.l_margin)
-
-    def _flatten_dict(d: dict, prefix: str = "") -> List[str]:
-        parts = []
-        for k, v in d.items():
-            key = f"{prefix}{k}" if prefix else k
-            if isinstance(v, dict):
-                parts.extend(_flatten_dict(v, prefix=f"{key}."))
-            else:
-                parts.append(f"{key}={v}")
-        return parts
-
-    def _compact_lines(val) -> List[str]:
-        """Return compact, one-line-per-item strings for diff display."""
-
-        def pick_ident(d: dict, fallback):
-            # Prefer the first scalar value as identifier; otherwise use the running index.
-            for k, v in d.items():
-                if not isinstance(v, (dict, list)):
-                    return v
-            return fallback
-
-        if isinstance(val, list):
-            if all(isinstance(x, dict) for x in val):
-                lines = []
-                for idx, row in enumerate(val, 1):
-                    ident = pick_ident(row, idx)
-                    flat = _flatten_dict(row)
-                    header = f"row {idx} ({ident}):"
-                    if flat:
-                        lines.append(header)
-                        for part in flat:
-                            lines.append(f"    {part}")
-                    else:
-                        lines.append(header)
-                return lines if lines else ["-"]
-            return [", ".join(str(x) for x in val)]
-        if isinstance(val, dict):
-            flat = _flatten_dict(val)
-            if not flat:
-                return ["(empty)"]
-            lines = [flat[0]]
-            for part in flat[1:]:
-                lines.append(part)
-            return lines
-        if val is None:
-            return ["(empty)"]
-        return [str(val)]
-
-    def _diff_vs_suggested(val, suggested) -> List[str]:
-        """Show only differing keys, with suggested value inline when available."""
-        if suggested is None:
-            return []
-
-        def _diff_entries(v, s, prefix=""):
-            if isinstance(v, dict) or isinstance(s, dict):
-                vd = v or {}
-                sd = s or {}
-                keys = set(vd.keys()) | set(sd.keys())
-                out = []
-                for k in keys:
-                    out.extend(_diff_entries(vd.get(k), sd.get(k), prefix=f"{prefix}{k}."))
-                return out
-            if v != s:
-                key = prefix[:-1] if prefix.endswith(".") else prefix
-                return [(key, v, s)]
-            return []
-
-        # List of dicts aligned by index
-        if isinstance(val, list) and isinstance(suggested, list) and all(isinstance(x, dict) for x in val) and all(isinstance(x, dict) for x in suggested) and len(val) == len(suggested):
-            lines = []
-            for idx, (row_v, row_s) in enumerate(zip(val, suggested), 1):
-                diffs = _diff_entries(row_v, row_s, prefix="")
-                if not diffs:
-                    continue
-                ident = next((row_v.get(k) for k in row_v.keys() if not isinstance(row_v.get(k), (dict, list))), None) or idx
-                lines.append(f"row {idx} ({ident}):")
-                for key, old, new in diffs:
-                    lines.append(f"    {key}: {old} <-> {new} (제안값)")
-            return lines
-        # Dict vs dict
-        if isinstance(val, dict) and isinstance(suggested, dict):
-            diffs = _diff_entries(val, suggested, prefix="")
-            if not diffs:
-                return []
-            lines = []
-            for key, old, new in diffs:
-                lines.append(f"{key}: {old} <-> {new} (제안값)")
-            return lines
-        return []
-
-    def _hline():
-        pdf.set_draw_color(210, 210, 210)
-        y = pdf.get_y()
-        pdf.line(pdf.l_margin, y, pdf.w - pdf.r_margin, y)
-        pdf.set_draw_color(0, 0, 0)
-
-    _set_font("B", FONT_TITLE)
-    pdf.set_x(pdf.l_margin)
-    pdf.cell(PAGE_WIDTH, 10, _txt("정합 보고서"), ln=1)
-    pdf.ln(2)
-
-    # Canonical fields
-    _set_font("B", FONT_BIG)
-    pdf.set_x(pdf.l_margin)
-    _set_font("B", FONT_BIG)
-    pdf.cell(PAGE_WIDTH, 8, _txt("정합 필드"), ln=1)
-    _set_font(size=FONT_BODY)
+    style_diff_header = ParagraphStyle(
+        'DiffHeader',
+        parent=styles['Normal'],
+        fontName=font_name,
+        fontSize=11,
+        leading=14,
+        textColor=colors.white,
+        backColor=colors.HexColor("#34495E"),
+        borderPadding=4,
+        spaceAfter=2
+    )
+    
+    story = []
+    
+    # 1. Title
+    story.append(Paragraph("데이터 정합성 분석 리포트", style_title))
+    story.append(Spacer(1, 5 * mm))
+    
+    # 2. Consistency Status Banner
+    status_text = "정합성 상태: " + consistency.status
+    status_color = colors.HexColor("#27AE60") if consistency.status == "CONSISTENT" else colors.HexColor("#C0392B")
+    bg_color = colors.HexColor("#E8F8F5") if consistency.status == "CONSISTENT" else colors.HexColor("#FADBD8")
+    
+    status_paragraph = Paragraph(
+        f"<b>{status_text}</b>",
+        ParagraphStyle(
+            'Status',
+            parent=style_normal,
+            fontSize=12,
+            textColor=status_color,
+            backColor=bg_color,
+            borderPadding=10,
+            alignment=1 # Center
+        )
+    )
+    story.append(status_paragraph)
+    story.append(Spacer(1, 10 * mm))
+    
+    # 3. Canonical Fields Table
+    story.append(Paragraph("1. 정합 데이터 (Canonical Data)", style_h2))
+    
+    table_data = [["필드명 (Field)", "값 (Value)", "태그 & 출처 (Tags & Source)"]]
+    
     ordered_fields = list(canonical.fields.keys())
-    pdf.ln(2)
+    
     for field in ordered_fields:
         value = canonical.fields.get(field)
         if value is None:
             continue
-        tags = None
+            
+        display_name = field[6:] if field.startswith("sheet_") else field
+        
+        meta_info = []
         if field_tags and field in field_tags:
             tags = field_tags[field]
-        display_name = field[6:] if field.startswith("sheet_") else field
-        _set_font("B", FONT_BODY + 1)
-        _write_wrapped(f"• {display_name}", h=6)
-        _set_font(size=FONT_SUB)
-        for line in _render_value_lines(value, prefix="    "):
-            _write_wrapped(line, h=5)
-        if tags:
-            if isinstance(tags, dict):
-                _set_font(size=FONT_SUB - 1)
-                _write_wrapped("  태그:", h=5)
-                for k, v in tags.items():
-                    if isinstance(v, list):
-                        _write_wrapped(f"    {k}: {', '.join(v)}", h=5)
-                    else:
-                        _write_wrapped(f"    {k}: {v}", h=5)
-            elif isinstance(tags, list):
-                _set_font(size=FONT_SUB - 1)
-                _write_wrapped(f"  태그: {', '.join(tags)}", h=5)
-            else:
-                _set_font(size=FONT_SUB - 1)
-                _write_wrapped(f"  태그: {tags}", h=5)
+            if isinstance(tags, list) and tags:
+                meta_info.append(f"<font color='#2980B9'><b>[태그]</b></font> {', '.join(tags)}")
+                
         prov = canonical.provenance.get(field, [])
         if prov:
-            _set_font(size=FONT_SUB - 1)
-            _write_wrapped(f"  출처: {', '.join(prov)}", h=5)
-        pdf.ln(1)
-        _hline()
-        pdf.ln(1)
+            short_prov = [p.split('/')[-1] for p in prov]
+            meta_info.append(f"<font color='#7F8C8D'><b>[출처]</b></font> {', '.join(short_prov)}")
+            
+        meta_str = "<br/>".join(meta_info)
+        
+        # Flatten value into multiple rows to avoid giant cells
+        value_rows = _flatten_value_to_rows(value)
+        
+        for idx, val_row_content in enumerate(value_rows):
+            # First row: Show Field Name and Meta Info
+            if idx == 0:
+                col1 = Paragraph(f"<b>{display_name}</b>", style_cell)
+                col3 = Paragraph(meta_str, style_cell)
+            else:
+                col1 = ""
+                col3 = ""
+            
+            # val_row_content is a list of strings (lines) for this row
+            # Join them or use single paragraph. Usually flattened rows are small enough for one Paragraph.
+            col2 = [Paragraph(line, style_cell) for line in val_row_content]
+            
+            table_data.append([col1, col2, col3])
 
-    # Status banner between canonical and consistency detail
-    pdf.ln(2)
-    status_text = f"정합성 상태: {consistency.status}"
-    _set_font("B", FONT_BIG)
-    if consistency.status == "INCONSISTENT":
-        pdf.set_fill_color(255, 235, 235)
-        pdf.set_text_color(200, 50, 50)
+    # ... (inside render_pdf_report, after building table_data) ...
+
+    if len(table_data) > 1:
+        # Dynamic Table Styling for "Merged" look
+        # We want to remove horizontal lines between rows of the same field
+        # while keeping lines between different fields.
+        
+        style_cmds = [
+            ('BACKGROUND', (0, 0), (-1, 0), colors.HexColor("#ECF0F1")),
+            ('TEXTCOLOR', (0, 0), (-1, 0), colors.HexColor("#2C3E50")),
+            ('ALIGN', (0, 0), (-1, -1), 'LEFT'),
+            ('VALIGN', (0, 0), (-1, -1), 'TOP'),
+            ('FONTNAME', (0, 0), (-1, -1), font_name),
+            ('FONTSIZE', (0, 0), (-1, 0), 10),
+            ('BOTTOMPADDING', (0, 0), (-1, 0), 12),
+            ('BACKGROUND', (0, 1), (-1, -1), colors.white),
+            ('LEFTPADDING', (0, 0), (-1, -1), 6),
+            ('RIGHTPADDING', (0, 0), (-1, -1), 6),
+            ('TOPPADDING', (0, 0), (-1, -1), 6),
+            ('BOTTOMPADDING', (0, 0), (-1, -1), 6),
+            
+            # Vertical lines for structure
+            ('LINEBEFORE', (0, 0), (0, -1), 0.5, colors.HexColor("#BDC3C7")),
+            ('LINEAFTER', (0, 0), (0, -1), 0.5, colors.HexColor("#BDC3C7")),
+            ('LINEAFTER', (1, 0), (1, -1), 0.5, colors.HexColor("#BDC3C7")),
+            ('LINEAFTER', (2, 0), (2, -1), 0.5, colors.HexColor("#BDC3C7")),
+            
+            # Header line
+            ('LINEABOVE', (0, 0), (-1, 0), 0.5, colors.HexColor("#BDC3C7")),
+            ('LINEBELOW', (0, 0), (-1, 0), 0.5, colors.HexColor("#BDC3C7")),
+        ]
+
+        # Iterate rows to determine where to draw horizontal separators
+        for i, row in enumerate(table_data):
+            if i == 0: continue # Header already handled
+            
+            # Check if this row starts a new field (col1 is not empty/string)
+            is_new_field = False
+            col1 = row[0]
+            if isinstance(col1, Paragraph):
+                is_new_field = True
+            elif isinstance(col1, str) and col1:
+                is_new_field = True
+                
+            if is_new_field:
+                # New Field: Draw line across ALL columns to separate from previous field
+                style_cmds.append(('LINEABOVE', (0, i), (-1, i), 0.5, colors.HexColor("#BDC3C7")))
+            else:
+                # Continuation (Next List Item): Do NOT draw any line.
+                # User wants no visible separation between list items [1] and [2].
+                # They are physically split for pagination, but visually merged.
+                pass
+        
+        # Bottom line of the table
+        style_cmds.append(('LINEBELOW', (0, -1), (-1, -1), 0.5, colors.HexColor("#BDC3C7")))
+
+        t = LongTable(table_data, colWidths=[50*mm, 80*mm, 50*mm], repeatRows=1)
+        t.setStyle(TableStyle(style_cmds))
+        story.append(t)
     else:
-        pdf.set_fill_color(230, 245, 235)
-        pdf.set_text_color(50, 140, 60)
-    pdf.cell(PAGE_WIDTH, 8, _txt(status_text), ln=1, fill=True)
-    pdf.set_fill_color(255, 255, 255)
-    pdf.set_text_color(0, 0, 0)
-    pdf.ln(2)
-    # avoid clipping at page bottom for the consistency block
-    if pdf.get_y() + 30 > pdf.page_break_trigger:
-        pdf.add_page()
-    # Consistency summary (placed after canonical for readability)
-    pdf.ln(1)
-    _set_font("B", FONT_BIG)
-    pdf.set_x(pdf.l_margin)
-    pdf.cell(PAGE_WIDTH, 8, _txt("정합성 상세"), ln=1)
-    _set_font(size=FONT_SUB)
-    pdf.cell(PAGE_WIDTH, 5, _txt("보고서의 선택 값은 자동 결정을 포함할 수 있습니다. 불일치 항목을 확인해 주세요."), ln=1)
-    pdf.ln(1)
+        story.append(Paragraph("데이터가 없습니다.", style_normal))
+
+    story.append(Spacer(1, 10 * mm))
+
+    # 4. Consistency Details
+    story.append(Paragraph("2. 정합성 상세 (Consistency Details)", style_h2))
+    
+    warning_style = ParagraphStyle('Warn', parent=style_normal, textColor=colors.HexColor("#C0392B"))
+    story.append(Paragraph("<b>※ 본 보고서의 정합 데이터는 자동화 로직에 의해 선정된 값입니다. 불일치 항목에 대한 검토 및 확인이 필요합니다.</b>", warning_style))
+    story.append(Spacer(1, 5 * mm))
+
     diffs_ordered = consistency.diffs
     if canonical.fields:
-        order_map = {field: idx for idx, field in enumerate(canonical.fields.keys())}
+        order_map = {f: i for i, f in enumerate(canonical.fields.keys())}
         diffs_ordered = sorted(
             consistency.diffs,
-            key=lambda d, o=order_map: (o.get(d.field, len(o)), d.field),
+            key=lambda d: (order_map.get(d.field, 9999), d.field),
         )
 
-    if diffs_ordered:
+    if not diffs_ordered:
+        story.append(Paragraph("모든 필드가 일치합니다. (All fields are consistent)", style_normal))
+    else:
         for diff in diffs_ordered:
-            _set_font("B", FONT_BODY)
-            _write_wrapped(f"- {diff.field} (불일치)", h=6)
-            _set_font(size=FONT_SUB)
+            diff_block = []
+            
+            diff_block.append(Paragraph(f"<b>{diff.field}</b>", style_diff_header))
+            
+            # Rationale hidden as per user request
+            # if diff.rationale:
+            #    ...
+            
+            diff_block.append(Spacer(1, 2 * mm))
+
+            sub_table_data = []
+            sub_table_data.append([
+                Paragraph("<b>출처 (Source)</b>", style_cell),
+                Paragraph("<b>값 (Value Comparison)</b>", style_cell)
+            ])
+            
+            # Suggested Value Row
+            sugg_val_lines = _format_value_lines(diff.suggested_value)
+            # Value in BLACK (default style), Label in GREEN
+            sugg_flowables = [Paragraph(line, style_cell) for line in sugg_val_lines]
+            
+            sub_table_data.append([
+                Paragraph("<font color='#27AE60'><b>제안 값 (Canonical)</b></font>", style_cell),
+                sugg_flowables
+            ])
+            
+            # Source Values
             if isinstance(diff.values, dict):
                 for src, val in diff.values.items():
-                    lines = _diff_vs_suggested(val, diff.suggested_value)
-                    if not lines:
-                        lines = _compact_lines(val)
-                    is_choice = diff.suggested_value is not None and val == diff.suggested_value
-                    header = f"{src} (제안 값)" if is_choice else src
-                    _write_wrapped(f"  {header}:", h=5)
-                    for line in lines:
-                        _write_wrapped(f"    {line}", h=5)
+                    diff_html = _format_diff_recursive(val, diff.suggested_value)
+                    
+                    is_match = (val == diff.suggested_value)
+                    src_label = src
+                    
+                    if not is_match:
+                        src_label = f"<font color='#C0392B'><b>{src}</b></font>"
+                        
+                    sub_table_data.append([
+                        Paragraph(src_label, style_cell),
+                        Paragraph(diff_html, style_cell)
+                    ])
             else:
-                _write_wrapped(f"  값: {diff.values}", h=5)
-            if diff.rationale:
-                rationale = diff.rationale
-                if rationale == "Chose majority/most frequent value across sources.":
-                    rationale = "여러 출처에서 가장 많이 등장한 값을 선택했습니다."
-                _write_wrapped(f"  선택 기준: {rationale}", h=5)
+                 sub_table_data.append([
+                     Paragraph("Values", style_cell),
+                     Paragraph(str(diff.values), style_cell)
+                 ])
+
+            t_diff = Table(sub_table_data, colWidths=[50*mm, 130*mm], splitByRow=0)
+            t_diff.setStyle(TableStyle([
+                ('GRID', (0, 0), (-1, -1), 0.5, colors.HexColor("#BDC3C7")),
+                ('BACKGROUND', (0, 0), (-1, 0), colors.HexColor("#ECF0F1")),
+                ('VALIGN', (0, 0), (-1, -1), 'TOP'),
+                ('LEFTPADDING', (0, 0), (-1, -1), 4),
+                ('RIGHTPADDING', (0, 0), (-1, -1), 4),
+                ('TOPPADDING', (0, 0), (-1, -1), 4),
+                ('BOTTOMPADDING', (0, 0), (-1, -1), 4),
+            ]))
+            
+            diff_block.append(t_diff)
+            diff_block.append(Spacer(1, 6 * mm))
+            
+            story.append(KeepTogether(diff_block))
+
+    doc.build(story)
+
+
+def _flatten_value_to_rows(val: Any, level: int = 0) -> List[List[str]]:
+
+
+    """
+
+
+    Flattens complex values into multiple rows.
+
+
+    Smart Logic:
+
+
+    - Dict: Merges keys into one row, BUT splits into new rows if a value is a "Large List".
+
+
+    - List: Splits items into separate rows.
+
+
+    """
+
+
+    indent_unit = "&nbsp;&nbsp;"
+
+
+    indent = indent_unit * level
+
+
+    rows: List[List[str]] = []
+
+
+
+
+
+    if isinstance(val, dict):
+
+
+        current_lines = []
+
+
+        
+
+
+        for k, v in val.items():
+
+
+            key_part = f"<b>{k}</b>"
+
+
+            
+
+
+            # Check if value is a "Large List" that needs splitting
+
+
+            # (List of dicts/lists)
+
+
+            is_large_list = isinstance(v, list) and v and any(isinstance(x, (dict, list)) for x in v)
+
+
+            
+
+
+            if is_large_list:
+
+
+                # 1. Flush accumulated simple lines first
+
+
+                if current_lines:
+
+
+                    rows.append(current_lines)
+
+
+                    current_lines = []
+
+
+                
+
+
+                # 2. Add Key as a header row
+
+
+                rows.append([f"{indent}{key_part}:"])
+
+
+                
+
+
+                # 3. Add list items as separate rows (recurse)
+
+
+                # Pass list to _flatten logic which handles list splitting
+
+
+                list_rows = _flatten_value_to_rows(v, level + 1)
+
+
+                rows.extend(list_rows)
+
+
+                
+
+
+            else:
+
+
+                # Simple value or nested dict -> Keep in current cell/row
+
+
+                # We format it into lines and add to buffer
+
+
+                if isinstance(v, (dict, list)) and v:
+
+
+                    # Nested complex value (but not large list)
+
+
+                    current_lines.append(f"{indent}{key_part}:")
+
+
+                    sub_lines = _format_value_lines(v, level + 1)
+
+
+                    current_lines.extend(sub_lines)
+
+
+                else:
+
+
+                    # Scalar
+
+
+                    current_lines.append(f"{indent}{key_part}: {v}")
+
+
+        
+
+
+        # Flush any remaining lines
+
+
+        if current_lines:
+
+
+            rows.append(current_lines)
+
+
+                
+
+
+    elif isinstance(val, list):
+
+
+        if not val:
+
+
+            rows.append([f"{indent}(empty)"])
+
+
+        elif any(isinstance(x, (dict, list)) for x in val):
+
+
+            for i, item in enumerate(val, 1):
+
+
+                header_line = f"{indent}<b>[{i}]</b>"
+
+
+                
+
+
+                # Recurse for item content
+
+
+                item_rows = _flatten_value_to_rows(item, level + 1)
+
+
+                
+
+
+                if len(item_rows) == 1:
+
+
+                    # Optimize: Combine header with single-row content
+
+
+                    combined = [header_line] + item_rows[0]
+
+
+                    rows.append(combined)
+
+
+                else:
+
+
+                    # Header then content rows
+
+
+                    rows.append([header_line])
+
+
+                    rows.extend(item_rows)
+
+
+        else:
+
+
+            # Simple list
+
+
+            joined = ", ".join(str(x) for x in val)
+
+
+            rows.append([f"{indent}{joined}"])
+
+
+            
+
+
     else:
-        _set_font("B", FONT_BODY)
-        pdf.set_x(pdf.l_margin)
-        pdf.cell(PAGE_WIDTH, 6, _txt("모든 필드가 일치했습니다."), ln=1)
-
-    pdf.output(output_path)
 
 
-def tag_canonical_fields(canonical: CanonicalRecord) -> list:
+        rows.append([f"{indent}{val}"])
+
+
+        
+
+
+    return rows
+
+
+def _format_value_lines(val: Any, level: int = 0) -> List[str]:
+    """Legacy helper for diff table (still uses cell-internal formatting)."""
+    # ... reused existing logic or simplified wrapper ...
+    # We can just reuse _flatten_value_to_rows but flatten the result back to 1D list
+    rows = _flatten_value_to_rows(val, level)
+    flat = []
+    for r in rows:
+        flat.extend(r)
+    return flat
+
+
+def _format_diff_recursive(val: Any, ref: Any, level: int = 0) -> str:
     """
-    Build a tagged view of canonical fields for UI cards.
-    Tags are inferred via simple rules on field names; adjust as needed.
+    Recursively compares `val` against `ref`.
     """
-    tag_map = {
-        "일반 정보": {"제품명", "제품코드", "내부제품코드", "브랜드명", "제품분류_대분류", "제품분류_소분류", "제조국가", "유통기한"},
-        "영양·단위": {
-            "에너지_kcal",
-            "에너지_kJ",
-            "탄수화물_g",
-            "당류_g",
-            "단백질_g",
-            "지방_g",
-            "포화지방_g",
-            "나트륨_mg",
-            "식염_g",
-            "Brix",
-            "pH",
-        },
-        "알레르겐": {"알레르기", "알레르기정보", "알레르기유발물질"},
-        "첨가물·코드": {"원료코드_내부", "원료규격서목록", "원료목록", "배합표"},
-        "표기·기한": {"제조일자", "최소보존기한", "내용량", "내용량값", "내용량표기형식"},
-        "원산지·공장": {"원산지", "제조원", "제조국가"},
-    }
+    indent_unit = "&nbsp;&nbsp;"
+    indent = indent_unit * level
+    
+    if val == ref:
+        return f"{indent}<font color='#27AE60'>✅ (일치)</font>"
 
-    def tags_for_field(name: str) -> List[str]:
-        found = []
-        for tag, names in tag_map.items():
-            if name in names or any(name.startswith(n) for n in names):
-                found.append(tag)
-        if not found:
-            found.append("기타")
-        return found
+    if isinstance(val, dict) and isinstance(ref, dict):
+        lines = []
+        all_keys = sorted(set(val.keys()) | set(ref.keys()))
+        for k in all_keys:
+            v_val = val.get(k)
+            v_ref = ref.get(k)
+            key_part = f"<b>{k}</b>"
+            
+            if k not in val:
+                lines.append(f"{indent}{key_part}: <font color='#E74C3C'>[누락됨]</font>")
+            elif k not in ref:
+                lines.append(f"{indent}{key_part}: <font color='#E74C3C'>{v_val} (Unexpected)</font>")
+            elif v_val == v_ref:
+                pass 
+                if isinstance(v_val, (dict, list)):
+                     lines.append(f"{indent}{key_part}: <font color='#95A5A6'>(일치)</font>")
+                else:
+                     lines.append(f"{indent}{key_part}: {v_val}")
+            else:
+                if isinstance(v_val, (dict, list)) or isinstance(v_ref, (dict, list)):
+                    content = _format_diff_recursive(v_val, v_ref, level + 1)
+                    lines.append(f"{indent}{key_part}:<br/>{content}")
+                else:
+                    diff_str = f"<font color='#C0392B'><b>{v_val}</b></font> <font size='8' color='#7F8C8D'>(≠ {v_ref})</font>"
+                    lines.append(f"{indent}{key_part}: {diff_str}")
+        return "<br/>".join(lines)
 
-    tagged = []
-    for field, value in canonical.fields.items():
-        if value is None:
-            continue
-        tagged.append(
-            {
-                "field": field,
-                "value": value,
-                "tags": tags_for_field(field),
-            }
-        )
-    return tagged
+    elif isinstance(val, list) and isinstance(ref, list):
+        lines = []
+        max_len = max(len(val), len(ref))
+        for i in range(max_len):
+            header = f"{indent}<b>[{i+1}]</b>"
+            if i >= len(val):
+                lines.append(f"{header} <font color='#E74C3C'>[누락됨]</font>")
+            elif i >= len(ref):
+                v_str = str(val[i]) # simplify for diff display
+                lines.append(f"{header} <font color='#E74C3C'>{v_str} (추가됨)</font>")
+            else:
+                v_item = val[i]
+                r_item = ref[i]
+                if v_item == r_item:
+                     lines.append(f"{header} <font color='#95A5A6'>(일치)</font>")
+                else:
+                    content = _format_diff_recursive(v_item, r_item, level + 1)
+                    lines.append(f"{header}<br/>{content}")
+        return "<br/>".join(lines)
+    else:
+        return f"{indent}<font color='#C0392B'><b>{val}</b></font> <font size='8' color='#7F8C8D'>(≠ {ref})</font>"
