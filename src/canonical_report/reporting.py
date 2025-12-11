@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import json
-from typing import List, Dict, Optional
+from typing import List, Dict, Optional, Iterable
 
 from .models import CanonicalRecord, ConsistencyResult
 
@@ -18,7 +18,39 @@ def build_llm_report_prompt(consistency: ConsistencyResult, canonical: Canonical
     )
 
 
-def render_text_report(consistency: ConsistencyResult, canonical: CanonicalRecord) -> str:
+def _ordered_fields(fields: Dict[str, object], field_order: Optional[Iterable[str]]) -> List[str]:
+    if not field_order:
+        return list(fields.keys())
+    seen = set()
+    ordered = []
+    for f in field_order:
+        if f in fields and f not in seen:
+            ordered.append(f)
+            seen.add(f)
+    for f in fields.keys():
+        if f not in seen:
+            ordered.append(f)
+            seen.add(f)
+    return ordered
+
+
+def build_field_order_from_schemas(schemas: Dict[str, Dict]) -> List[str]:
+    """Flatten sections.yaml ordering into a field sequence."""
+    order = []
+    seen = set()
+    for section in schemas.values():
+        for f in section.get("fields", {}).keys():
+            if f not in seen:
+                order.append(f)
+                seen.add(f)
+    return order
+
+
+def render_text_report(
+    consistency: ConsistencyResult,
+    canonical: CanonicalRecord,
+    field_order: Optional[Iterable[str]] = None,
+) -> str:
     lines: List[str] = []
     lines.append(f"Consistency status: {consistency.status}")
     if consistency.diffs:
@@ -28,7 +60,9 @@ def render_text_report(consistency: ConsistencyResult, canonical: CanonicalRecor
     else:
         lines.append("All fields consistent.")
     lines.append("\nCanonical record:")
-    for key, value in canonical.fields.items():
+    ordered = _ordered_fields(canonical.fields, field_order)
+    for key in ordered:
+        value = canonical.fields.get(key)
         if value is None:
             continue
         prov = ", ".join(canonical.provenance.get(key, []))
@@ -41,6 +75,7 @@ def render_pdf_report(
     canonical: CanonicalRecord,
     output_path: str,
     field_tags: Optional[Dict[str, object]] = None,
+    field_order: Optional[Iterable[str]] = None,
 ):
     """
     Render a simple human-friendly PDF report.
@@ -183,7 +218,9 @@ def render_pdf_report(
     pdf.set_x(pdf.l_margin)
     pdf.multi_cell(PAGE_WIDTH, 8, _txt("정합 데이터"))
     _set_font(size=FONT_BODY)
-    for field, value in canonical.fields.items():
+    ordered_fields = _ordered_fields(canonical.fields, field_order)
+    for field in ordered_fields:
+        value = canonical.fields.get(field)
         if value is None:
             continue
         tags = None
@@ -209,9 +246,7 @@ def render_pdf_report(
                 _write_wrapped(f"  태그: {tags}", h=5)
         prov = canonical.provenance.get(field, [])
         if prov:
-            _write_wrapped("  출처:", h=5)
-            for p in prov:
-                _write_wrapped(f"    - {p}", h=5)
+            _write_wrapped(f"  출처: {', '.join(prov)}", h=5)
 
     pdf.ln(4)
     # avoid clipping at page bottom for the consistency block
@@ -241,8 +276,9 @@ def render_pdf_report(
             if diff.rationale:
                 _write_wrapped(f"  선택 이유: {diff.rationale}", h=5)
     else:
-        _set_font(size=FONT_BODY)
-        pdf.multi_cell(PAGE_WIDTH, 7, _txt("모든 필드가 일치했습니다."))
+        _set_font("B", FONT_BODY)
+        pdf.set_x(pdf.l_margin)
+        pdf.cell(PAGE_WIDTH, 6, _txt("모든 필드가 일치했습니다."), ln=1)
 
     pdf.output(output_path)
 

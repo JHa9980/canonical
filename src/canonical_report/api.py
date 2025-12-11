@@ -48,8 +48,8 @@ def gpt_json(prompt: str) -> str:
 
 
 class ConsistencyRequest(BaseModel):
-    per_source_fields: dict
-    per_source_provenance: dict
+    per_source_fields: dict = {}
+    field_source_provenance: Optional[dict] = None
     schemas_path: str = "configs/sections.yaml"
     tolerance: Optional[dict] = None
     priority: Optional[List[str]] = None
@@ -155,7 +155,7 @@ def api_extract(
         raise HTTPException(status_code=400, detail=str(e))
     return {
         "per_source_fields": extracted["per_source_fields"],
-        "per_source_provenance": extracted["per_source_provenance"],
+        "field_source_provenance": _field_source_index(extracted["per_source_fields"]),
     }
 
 
@@ -187,11 +187,11 @@ def api_consistency(
     ),
 ):
     schemas = load_section_schemas(req.schemas_path)
+    field_order = reporting.build_field_order_from_schemas(schemas)
     psf = req.per_source_fields or {}
-    psp = req.per_source_provenance or {}
+    psp = _resolve_provenance(req)
 
-    mapping_full = map_fields_with_llm(psf, schemas, gpt_json)
-    mapping_filtered = _filter_mapping_multiple_sources(mapping_full)
+    mapping_filtered, mapping_full = _compute_mapping(psf, schemas)
     mapped_fields, mapped_prov = apply_field_mapping(psf, psp, mapping_full)
     consistency_main = check_consistency(mapped_fields, tolerance=req.tolerance, priority=req.priority)
     mapping_records = _build_mapping_records(psf, mapping_filtered)
@@ -233,11 +233,11 @@ def api_canonical(
     ),
 ):
     schemas = load_section_schemas(req.schemas_path)
+    field_order = reporting.build_field_order_from_schemas(schemas)
     psf = req.per_source_fields or {}
-    psp = req.per_source_provenance or {}
+    psp = _resolve_provenance(req)
 
-    mapping_full = map_fields_with_llm(psf, schemas, gpt_json)
-    mapping_filtered = _filter_mapping_multiple_sources(mapping_full)
+    mapping_filtered, mapping_full = _compute_mapping(psf, schemas)
     mapped_fields, mapped_prov = apply_field_mapping(psf, psp, mapping_full)
     consistency_main = check_consistency(mapped_fields, tolerance=req.tolerance, priority=req.priority)
     mapping_records = _build_mapping_records(psf, mapping_filtered)
@@ -268,21 +268,29 @@ def api_canonical(
 
         stamp = datetime.now().strftime("%Y%m%d_%H%M%S")
         pdf_path = outputs_dir / f"report_{stamp}_{uuid.uuid4().hex[:8]}.pdf"
-        reporting.render_pdf_report(consistency, canonical, str(pdf_path), field_tags)
+        reporting.render_pdf_report(consistency, canonical, str(pdf_path), field_tags, field_order=field_order)
 
         s3_uri, upload_err = _upload_pdf_to_s3(str(pdf_path), stamp)
         if upload_err:
             pdf_error = upload_err
-        else:
-            pdf_path = None
+        # remove local copy after upload attempt
+        try:
+            if pdf_path.exists():
+                pdf_path.unlink()
+        except Exception:
+            pass
     except Exception as e:
         pdf_path = None
         pdf_error = str(e)
 
+    canonical_payload = canonical.model_dump()
+    canonical_payload.pop("provenance", None)  # remove block-level provenance from canonical payload
+
     return {
         "mapping": mapping_filtered,
         "consistency": consistency.model_dump(),
-        "canonical": canonical.model_dump(),
+        "canonical": canonical_payload,
+        "provenance": _field_source_index(psf),
         "field_tags": field_tags,
         "pdf_report": s3_uri or (str(pdf_path) if pdf_path else None),
         "pdf_error": pdf_error,
@@ -354,6 +362,19 @@ def _merge_consistency(*results):
         for d in res.diffs:
             if d.field not in by_field:
                 by_field[d.field] = d
+            else:
+                cur = by_field[d.field]
+                if isinstance(cur.values, dict) and isinstance(d.values, dict):
+                    merged_vals = cur.values.copy()
+                    merged_vals.update({k: v for k, v in d.values.items()})
+                    cur.values = merged_vals
+                    if cur.suggested_value is None and d.suggested_value is not None:
+                        cur.suggested_value = d.suggested_value
+                else:
+                    cur_sources = len(cur.values) if isinstance(cur.values, dict) else 0
+                    new_sources = len(d.values) if isinstance(d.values, dict) else 0
+                    if new_sources > cur_sources:
+                        by_field[d.field] = d
     merged_diffs = list(by_field.values())
     status = "CONSISTENT" if not merged_diffs else "INCONSISTENT"
     from .models import ConsistencyResult
@@ -466,6 +487,55 @@ def _filter_mapping_multiple_sources(mapping: dict) -> dict:
     return filtered
 
 
+def _identity_mapping(per_source_fields: dict) -> dict:
+    """
+    Build identity mappings for fields that already share the same name across >=2 sources.
+    Returns {field: ["src.field", ...]}
+    """
+    field_sources = {}
+    for src, fields in per_source_fields.items():
+        for f in fields.keys():
+            field_sources.setdefault(f, []).append(src)
+    ident = {}
+    for f, srcs in field_sources.items():
+        if len(srcs) >= 2:
+            ident[f] = [f"{src}.{f}" for src in srcs]
+    return ident
+
+
+def _resolve_provenance(req: ConsistencyRequest) -> dict:
+    """
+    Prefer field_source_provenance (field -> [sources...]) and expand to per_source_provenance.
+    Fallback to per_source_provenance if provided; else empty dict.
+    """
+    if req.field_source_provenance:
+        per_source = {}
+        for field, sources in req.field_source_provenance.items():
+            for src in sources or []:
+                per_source.setdefault(src, {}).setdefault(field, []).append(src)
+        return per_source
+    return {}
+
+
+def _compute_mapping(psf: dict, schemas: dict):
+    mapping_full = map_fields_with_llm(psf, schemas, gpt_json)
+    identity_mapping = _identity_mapping(psf)
+    if identity_mapping:
+        for k, v in identity_mapping.items():
+            mapping_full.setdefault(k, []).extend(v)
+    # deduplicate aliases
+    mapping_full = {k: sorted(set(v)) for k, v in mapping_full.items()}
+    mapping_filtered = _filter_mapping_multiple_sources(mapping_full)
+    # ensure identity mappings with >=2 sources are always surfaced
+    for k, v in identity_mapping.items():
+        if len(v) >= 2:
+            mapping_filtered.setdefault(k, []).extend(v)
+    mapping_filtered = {k: sorted(set(v)) for k, v in mapping_filtered.items()}
+    if not mapping_filtered:
+        mapping_filtered = mapping_full or {k: v for k, v in identity_mapping.items() if len(v) >= 2}
+    return mapping_filtered, mapping_full
+
+
 def _upload_pdf_to_s3(local_path: str, stamp: str) -> tuple[Optional[str], Optional[str]]:
     """
     Upload a PDF to S3 if bucket/prefix are configured.
@@ -485,3 +555,18 @@ def _upload_pdf_to_s3(local_path: str, stamp: str) -> tuple[Optional[str], Optio
         return f"s3://{bucket}/{key}", None
     except Exception as e:
         return None, str(e)
+
+
+def _field_source_index(per_source_fields: dict) -> dict:
+    """
+    Build a field-> [sources...] index using only top-level fields.
+    For xlsx, strip sheet_ prefix from the key but keep sheet info in the source entry.
+    """
+    field_sources = {}
+    for src, fields in (per_source_fields or {}).items():
+        for field in fields.keys():
+            is_sheet = src.lower().endswith(".xlsx") and field.startswith("sheet_")
+            name = field[6:] if field.startswith("sheet_") else field
+            source_entry = f"{src}:{field}" if is_sheet else src
+            field_sources.setdefault(name, set()).add(source_entry)
+    return {k: sorted(v) for k, v in field_sources.items()}

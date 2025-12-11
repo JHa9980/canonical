@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import Callable, Dict, Iterable, List, Set
+from typing import Callable, Dict, Iterable, List, Set, Tuple
 import re
 import json
 from concurrent.futures import ThreadPoolExecutor, as_completed
@@ -29,43 +29,88 @@ def _is_effective_value(value) -> bool:
 
 def _extract_json_blocks(raw_blocks: List[RawBlock]):
     """
-    If a text block contains JSON (starts with or contains '{' or '[' and loads), merge it into per-source fields.
-    This is a deterministic helper to avoid relying on LLM for plain JSON content.
+    If text contains JSON, merge it into per-source fields (prefer full-page text when available).
     """
     per_source: Dict[str, Dict[str, object]] = {}
     prov: Dict[str, Dict[str, List[str]]] = {}
     consumed: Set[str] = set()
+    text_by_source: Dict[str, List[Tuple[str, str, bool]]] = {}
+
+    def _load_json_fragment(txt: str):
+        # naïve slice from first { to last }, then fallback to json loads directly
+        first = txt.find("{")
+        last = txt.rfind("}")
+        if first != -1 and last != -1 and last > first:
+            frag = txt[first : last + 1]
+            frag = re.sub(r",\\s*([}\\]])", r"\\1", frag)
+            try:
+                return json.loads(frag)
+            except Exception:
+                pass
+        try:
+            return json.loads(txt)
+        except Exception:
+            return None
+
+    # aggregate by source first to capture multi-block/page JSON
     for b in raw_blocks:
         if b.block_type != "text":
+            continue
+        # skip aggregated docx full-text so LLM can produce paragraph-level provenance
+        if b.file_type == "docx" and "document_full_text" in b.block_id:
             continue
         text = (b.text or "").strip()
         if not text:
             continue
-        # find first JSON-looking char
-        start_idx = None
-        for ch in ("{", "["):
-            idx = text.find(ch)
-            if idx != -1:
-                start_idx = idx if start_idx is None else min(start_idx, idx)
-        if start_idx is None:
+        is_full = "full_text" in b.block_id
+        text_by_source.setdefault(b.source_id, []).append((b.block_id, text, is_full))
+
+    for src, items in text_by_source.items():
+        full_items = [it for it in items if it[2]]
+        selected = full_items if full_items else items
+        combined = "\n".join(t for _, t, _ in selected)
+        obj = _load_json_fragment(combined)
+        if obj is None:
             continue
-        candidate = text[start_idx:]
-        try:
-            obj = json.loads(candidate)
-        except Exception:
+        per_source.setdefault(src, {})
+        prov.setdefault(src, {})
+        consumed.update(bid for bid, _, _ in selected)
+        ref = f"{src}:{selected[0][0]}"
+        if isinstance(obj, dict):
+            for k, v in obj.items():
+                per_source[src][k] = v
+                prov[src].setdefault(k, []).append(ref)
+        else:
+            per_source[src]["value"] = obj
+            prov[src].setdefault("value", []).append(ref)
+
+    # fallback: per-block extraction for sources not yet parsed
+    for b in raw_blocks:
+        if b.block_type != "text":
+            continue
+        # skip docx aggregated block to preserve paragraph-level provenance via LLM
+        if b.file_type == "docx" and "document_full_text" in b.block_id:
+            continue
+        if b.source_id in per_source:
+            continue
+        text = (b.text or "").strip()
+        if not text:
+            continue
+        obj = _load_json_fragment(text)
+        if obj is None:
             continue
         consumed.add(b.block_id)
         src = b.source_id
         per_source.setdefault(src, {})
         prov.setdefault(src, {})
+        ref = f"{src}:{b.block_id}"
         if isinstance(obj, dict):
             for k, v in obj.items():
                 per_source[src][k] = v
-                prov[src].setdefault(k, []).append(f"{src}:{b.block_id}")
+                prov[src].setdefault(k, []).append(ref)
         else:
-            # top-level list -> store under a generic key
             per_source[src]["value"] = obj
-            prov[src].setdefault("value", []).append(f"{src}:{b.block_id}")
+            prov[src].setdefault("value", []).append(ref)
     return per_source, prov, consumed
 
 
@@ -202,6 +247,51 @@ def _merge_field_maps(
             prov.setdefault(key, []).extend(extra_prov.get(src, {}).get(key, []) or [])
 
 
+def _dedup_provenance(per_source_prov: Dict[str, Dict[str, List[str]]]):
+    for src, provs in per_source_prov.items():
+        for k, lst in provs.items():
+            seen = set()
+            deduped = []
+            for item in lst:
+                if item in seen:
+                    continue
+                seen.add(item)
+                deduped.append(item)
+            provs[k] = deduped
+
+
+def _coarse_provenance(per_source_fields: Dict[str, Dict[str, object]]) -> Dict[str, Dict[str, List[str]]]:
+    """
+    Simplified provenance: only track which source file each field came from (no block-level granularity).
+    """
+    coarse: Dict[str, Dict[str, List[str]]] = {}
+    for src, fields in per_source_fields.items():
+        for field in fields.keys():
+            coarse.setdefault(src, {})[field] = [src]
+    return coarse
+
+
+def _propagate_nested_provenance(
+    per_source_fields: Dict[str, Dict[str, object]],
+    per_source_prov: Dict[str, Dict[str, List[str]]],
+):
+    """
+    For nested dict fields, propagate parent provenance to child keys if child provenance is missing.
+    Avoids missing provenance when JSON is nested (e.g., 제품기본정보.제품명).
+    Skips list-of-dict to prevent key collisions.
+    """
+    for src, fields in per_source_fields.items():
+        provs = per_source_prov.setdefault(src, {})
+        for key, val in fields.items():
+            refs = provs.get(key)
+            if not refs:
+                continue
+            if isinstance(val, dict):
+                for child_key in val.keys():
+                    provs.setdefault(child_key, []).extend(refs)
+            # skip list-of-dict to avoid duplicated keys per row
+
+
 def run_pipeline(
     file_paths: Iterable[str],
     schemas_path: str,
@@ -236,7 +326,8 @@ def run_pipeline(
         priority=priority_order,
     )
 
-    text_report = reporting.render_text_report(consistency_result, canonical)
+    field_order = reporting.build_field_order_from_schemas(schemas)
+    text_report = reporting.render_text_report(consistency_result, canonical, field_order=field_order)
 
     return {
         "raw_blocks": extracted["raw_blocks"],
@@ -265,6 +356,8 @@ def extract_per_file(
         raw_blocks, skip_block_ids=json_consumed, skip_sources=json_sources
     )
     _merge_field_maps(json_fields, json_prov, kv_fields, kv_prov)
+    _propagate_nested_provenance(json_fields, json_prov)
+    _dedup_provenance(json_prov)
 
     # exclude structured xlsx tables and JSON-consumed/source blocks from LLM tagging/extraction
     llm_blocks = [
@@ -338,6 +431,9 @@ def extract_per_file(
                 # 비효율 값은 무시 (이미 값이 없을 때만 참고)
                 if field not in rec and _is_effective_value(value):
                     rec[field] = value
+
+    _propagate_nested_provenance(per_source, per_source_prov)
+    _dedup_provenance(per_source_prov)
 
     return {
         "raw_blocks": raw_blocks,

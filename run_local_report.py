@@ -23,6 +23,7 @@ if str(SRC_PATH) not in sys.path:
 
 from canonical_report.pipeline import extract_per_file, check_consistency, merge_canonical
 from canonical_report import reporting
+from canonical_report.structuring import load_section_schemas
 
 
 load_dotenv()
@@ -58,6 +59,9 @@ def main():
         raise SystemExit("No input files found in ./samples. Pass your own paths by editing run_local_report.py.")
 
     # 2) LLM 기반 per-source 추출/태깅
+    schemas = load_section_schemas("configs/sections.yaml")
+    field_order = reporting.build_field_order_from_schemas(schemas)
+
     extracted = extract_per_file(
         file_paths=file_paths,
         schemas_path="configs/sections.yaml",
@@ -96,7 +100,7 @@ def main():
 
     # canonical/consistency 요약
     report_path = outputs_dir / f"report_{ts}.json"
-    text_report = reporting.render_text_report(consistency_result, canonical)
+    text_report = reporting.render_text_report(consistency_result, canonical, field_order=field_order)
     payload = {
         "consistency": consistency_result.model_dump(),
         "canonical": canonical.model_dump(),
@@ -110,7 +114,7 @@ def main():
     temp_dir.mkdir(parents=True, exist_ok=True)
     pdf_path = temp_dir / f"report_{ts}.pdf"
     try:
-        reporting.render_pdf_report(consistency_result, canonical, str(pdf_path))
+        reporting.render_pdf_report(consistency_result, canonical, str(pdf_path), field_order=field_order)
         pdf_msg = f"PDF saved: {pdf_path}"
     except Exception as e:
         pdf_msg = f"PDF generation failed: {e}"
