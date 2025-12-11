@@ -18,22 +18,6 @@ def build_llm_report_prompt(consistency: ConsistencyResult, canonical: Canonical
     )
 
 
-def _ordered_fields(fields: Dict[str, object], field_order: Optional[Iterable[str]]) -> List[str]:
-    if not field_order:
-        return list(fields.keys())
-    seen = set()
-    ordered = []
-    for f in field_order:
-        if f in fields and f not in seen:
-            ordered.append(f)
-            seen.add(f)
-    for f in fields.keys():
-        if f not in seen:
-            ordered.append(f)
-            seen.add(f)
-    return ordered
-
-
 def build_field_order_from_schemas(schemas: Dict[str, Dict]) -> List[str]:
     """Flatten sections.yaml ordering into a field sequence."""
     order = []
@@ -60,7 +44,7 @@ def render_text_report(
     else:
         lines.append("All fields consistent.")
     lines.append("\nCanonical record:")
-    ordered = _ordered_fields(canonical.fields, field_order)
+    ordered = list(canonical.fields.keys())
     for key in ordered:
         value = canonical.fields.get(key)
         if value is None:
@@ -75,7 +59,6 @@ def render_pdf_report(
     canonical: CanonicalRecord,
     output_path: str,
     field_tags: Optional[Dict[str, object]] = None,
-    field_order: Optional[Iterable[str]] = None,
 ):
     """
     Render a simple human-friendly PDF report.
@@ -122,8 +105,9 @@ def render_pdf_report(
         pdf.add_font(font_family, "B", str(font_path), uni=True)
     # Helpers to avoid font errors with non-Unicode fonts
     # use small-ish fonts to maximize available width
-    FONT_BIG = 12
-    FONT_BODY = 9
+    FONT_TITLE = 16
+    FONT_BIG = 13
+    FONT_BODY = 10
     FONT_SUB = 8
 
     def _set_font(style: str = "", size: int = FONT_BODY):
@@ -156,7 +140,7 @@ def render_pdf_report(
         if isinstance(val, list):
             if all(isinstance(x, dict) for x in val):
                 for idx, row in enumerate(val, 1):
-                    lines.append(f"{prefix}- 항목 {idx}:")
+                    lines.append(f"{prefix}- row {idx}:")
                     lines.extend(_render_dict(row, prefix=f"{prefix}    "))
             else:
                 joined = ", ".join(str(x) for x in val)
@@ -180,11 +164,18 @@ def render_pdf_report(
             pdf.multi_cell(PAGE_WIDTH, h, _txt(line if line else " "))
             pdf.set_x(pdf.l_margin)
 
+    def _flatten_dict(d: dict, prefix: str = "") -> List[str]:
+        parts = []
+        for k, v in d.items():
+            key = f"{prefix}{k}" if prefix else k
+            if isinstance(v, dict):
+                parts.extend(_flatten_dict(v, prefix=f"{key}."))
+            else:
+                parts.append(f"{key}={v}")
+        return parts
+
     def _compact_lines(val) -> List[str]:
         """Return compact, one-line-per-item strings for diff display."""
-
-        def join_kv(d: dict) -> str:
-            return ", ".join(f"{k}={v}" for k, v in d.items())
 
         def pick_ident(d: dict, fallback):
             # Prefer the first scalar value as identifier; otherwise use the running index.
@@ -198,27 +189,89 @@ def render_pdf_report(
                 lines = []
                 for idx, row in enumerate(val, 1):
                     ident = pick_ident(row, idx)
-                    rest = {k: v for k, v in row.items() if not (isinstance(v, (dict, list)) is False and v == ident)}
-                    line = f"항목 {idx}({ident}): " + join_kv(rest) if rest else f"항목 {idx}({ident})"
-                    lines.append(line)
+                    flat = _flatten_dict(row)
+                    header = f"row {idx} ({ident}):"
+                    if flat:
+                        lines.append(header)
+                        for part in flat:
+                            lines.append(f"    {part}")
+                    else:
+                        lines.append(header)
                 return lines if lines else ["-"]
             return [", ".join(str(x) for x in val)]
         if isinstance(val, dict):
-            return [join_kv(val)]
+            flat = _flatten_dict(val)
+            if not flat:
+                return ["(empty)"]
+            lines = [flat[0]]
+            for part in flat[1:]:
+                lines.append(part)
+            return lines
         if val is None:
-            return ["(값 없음)"]
+            return ["(empty)"]
         return [str(val)]
 
-    _set_font("B", FONT_BIG + 2)
+    def _diff_vs_suggested(val, suggested) -> List[str]:
+        """Show only differing keys, with suggested value inline when available."""
+        if suggested is None:
+            return []
+
+        def _diff_entries(v, s, prefix=""):
+            if isinstance(v, dict) or isinstance(s, dict):
+                vd = v or {}
+                sd = s or {}
+                keys = set(vd.keys()) | set(sd.keys())
+                out = []
+                for k in keys:
+                    out.extend(_diff_entries(vd.get(k), sd.get(k), prefix=f"{prefix}{k}."))
+                return out
+            if v != s:
+                key = prefix[:-1] if prefix.endswith(".") else prefix
+                return [(key, v, s)]
+            return []
+
+        # List of dicts aligned by index
+        if isinstance(val, list) and isinstance(suggested, list) and all(isinstance(x, dict) for x in val) and all(isinstance(x, dict) for x in suggested) and len(val) == len(suggested):
+            lines = []
+            for idx, (row_v, row_s) in enumerate(zip(val, suggested), 1):
+                diffs = _diff_entries(row_v, row_s, prefix="")
+                if not diffs:
+                    continue
+                ident = next((row_v.get(k) for k in row_v.keys() if not isinstance(row_v.get(k), (dict, list))), None) or idx
+                lines.append(f"row {idx} ({ident}):")
+                for key, old, new in diffs:
+                    lines.append(f"    {key}: {old} <-> {new} (제안값)")
+            return lines
+        # Dict vs dict
+        if isinstance(val, dict) and isinstance(suggested, dict):
+            diffs = _diff_entries(val, suggested, prefix="")
+            if not diffs:
+                return []
+            lines = []
+            for key, old, new in diffs:
+                lines.append(f"{key}: {old} <-> {new} (제안값)")
+            return lines
+        return []
+
+    def _hline():
+        pdf.set_draw_color(210, 210, 210)
+        y = pdf.get_y()
+        pdf.line(pdf.l_margin, y, pdf.w - pdf.r_margin, y)
+        pdf.set_draw_color(0, 0, 0)
+
+    _set_font("B", FONT_TITLE)
     pdf.set_x(pdf.l_margin)
     pdf.cell(PAGE_WIDTH, 10, _txt("정합 보고서"), ln=1)
+    pdf.ln(2)
 
     # Canonical fields
     _set_font("B", FONT_BIG)
     pdf.set_x(pdf.l_margin)
-    pdf.multi_cell(PAGE_WIDTH, 8, _txt("정합 데이터"))
+    _set_font("B", FONT_BIG)
+    pdf.cell(PAGE_WIDTH, 8, _txt("정합 필드"), ln=1)
     _set_font(size=FONT_BODY)
-    ordered_fields = _ordered_fields(canonical.fields, field_order)
+    ordered_fields = list(canonical.fields.keys())
+    pdf.ln(2)
     for field in ordered_fields:
         value = canonical.fields.get(field)
         if value is None:
@@ -227,13 +280,14 @@ def render_pdf_report(
         if field_tags and field in field_tags:
             tags = field_tags[field]
         display_name = field[6:] if field.startswith("sheet_") else field
-        _set_font("B", FONT_BODY)
-        _write_wrapped(f"- {display_name}", h=6)
+        _set_font("B", FONT_BODY + 1)
+        _write_wrapped(f"• {display_name}", h=6)
         _set_font(size=FONT_SUB)
         for line in _render_value_lines(value, prefix="    "):
             _write_wrapped(line, h=5)
         if tags:
             if isinstance(tags, dict):
+                _set_font(size=FONT_SUB - 1)
                 _write_wrapped("  태그:", h=5)
                 for k, v in tags.items():
                     if isinstance(v, list):
@@ -241,40 +295,77 @@ def render_pdf_report(
                     else:
                         _write_wrapped(f"    {k}: {v}", h=5)
             elif isinstance(tags, list):
+                _set_font(size=FONT_SUB - 1)
                 _write_wrapped(f"  태그: {', '.join(tags)}", h=5)
             else:
+                _set_font(size=FONT_SUB - 1)
                 _write_wrapped(f"  태그: {tags}", h=5)
         prov = canonical.provenance.get(field, [])
         if prov:
+            _set_font(size=FONT_SUB - 1)
             _write_wrapped(f"  출처: {', '.join(prov)}", h=5)
+        pdf.ln(1)
+        _hline()
+        pdf.ln(1)
 
-    pdf.ln(4)
+    # Status banner between canonical and consistency detail
+    pdf.ln(2)
+    status_text = f"정합성 상태: {consistency.status}"
+    _set_font("B", FONT_BIG)
+    if consistency.status == "INCONSISTENT":
+        pdf.set_fill_color(255, 235, 235)
+        pdf.set_text_color(200, 50, 50)
+    else:
+        pdf.set_fill_color(230, 245, 235)
+        pdf.set_text_color(50, 140, 60)
+    pdf.cell(PAGE_WIDTH, 8, _txt(status_text), ln=1, fill=True)
+    pdf.set_fill_color(255, 255, 255)
+    pdf.set_text_color(0, 0, 0)
+    pdf.ln(3)
+
+    pdf.ln(2)
     # avoid clipping at page bottom for the consistency block
     if pdf.get_y() + 30 > pdf.page_break_trigger:
         pdf.add_page()
     # Consistency summary (placed after canonical for readability)
+    _hline()
+    pdf.ln(2)
     _set_font("B", FONT_BIG)
     pdf.set_x(pdf.l_margin)
-    pdf.multi_cell(PAGE_WIDTH, 8, _txt(f"정합성 상태: {consistency.status}"))
-    if consistency.diffs:
-        for diff in consistency.diffs:
+    pdf.cell(PAGE_WIDTH, 8, _txt("정합성 상세"), ln=1)
+    _set_font(size=FONT_SUB)
+    pdf.cell(PAGE_WIDTH, 5, _txt("보고서의 선택 값은 자동 결정을 포함할 수 있습니다. 불일치 항목을 확인해 주세요."), ln=1)
+    pdf.ln(1)
+    diffs_ordered = consistency.diffs
+    if canonical.fields:
+        order_map = {field: idx for idx, field in enumerate(canonical.fields.keys())}
+        diffs_ordered = sorted(
+            consistency.diffs,
+            key=lambda d, o=order_map: (o.get(d.field, len(o)), d.field),
+        )
+
+    if diffs_ordered:
+        for diff in diffs_ordered:
             _set_font("B", FONT_BODY)
             _write_wrapped(f"- {diff.field} (불일치)", h=6)
             _set_font(size=FONT_SUB)
             if isinstance(diff.values, dict):
                 for src, val in diff.values.items():
-                    lines = _compact_lines(val)
-                    _write_wrapped(f"  {src}:", h=5)
+                    lines = _diff_vs_suggested(val, diff.suggested_value)
+                    if not lines:
+                        lines = _compact_lines(val)
+                    is_choice = diff.suggested_value is not None and val == diff.suggested_value
+                    header = f"{src} (제안 값)" if is_choice else src
+                    _write_wrapped(f"  {header}:", h=5)
                     for line in lines:
                         _write_wrapped(f"    {line}", h=5)
             else:
                 _write_wrapped(f"  값: {diff.values}", h=5)
-            if diff.suggested_value is not None:
-                _write_wrapped("  제안 값:", h=5)
-                for line in _compact_lines(diff.suggested_value):
-                    _write_wrapped(f"    {line}", h=5)
             if diff.rationale:
-                _write_wrapped(f"  선택 이유: {diff.rationale}", h=5)
+                rationale = diff.rationale
+                if rationale == "Chose majority/most frequent value across sources.":
+                    rationale = "여러 출처에서 가장 많이 등장한 값을 선택했습니다."
+                _write_wrapped(f"  선택 기준: {rationale}", h=5)
     else:
         _set_font("B", FONT_BODY)
         pdf.set_x(pdf.l_margin)

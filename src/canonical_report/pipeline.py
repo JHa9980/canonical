@@ -128,6 +128,9 @@ def _merge_xlsx_tables(raw_blocks: List[RawBlock], per_source: Dict[str, Dict[st
         src = b.source_id
         per_source.setdefault(src, {})
         prov.setdefault(src, {})
+        # use sheet name without the "sheet_" prefix as the field key
+        clean_key = b.block_id[6:] if b.block_id.startswith("sheet_") else b.block_id
+
         # try to map 2-column sheets to dict
         rows = b.rows or []
         dict_mode = False
@@ -140,7 +143,7 @@ def _merge_xlsx_tables(raw_blocks: List[RawBlock], per_source: Dict[str, Dict[st
                     if key in (None, ""):
                         raise ValueError
                     mapped[str(key)] = val
-                per_source[src].setdefault(b.block_id, mapped)
+                per_source[src].setdefault(clean_key, mapped)
                 dict_mode = True
             except Exception:
                 dict_mode = False
@@ -159,11 +162,11 @@ def _merge_xlsx_tables(raw_blocks: List[RawBlock], per_source: Dict[str, Dict[st
                     if rec:
                         records.append(rec)
                 if records:
-                    per_source[src].setdefault(b.block_id, records)
+                    per_source[src].setdefault(clean_key, records)
                     dict_mode = True
         if not dict_mode:
-            per_source[src].setdefault(b.block_id, rows)
-        prov[src].setdefault(b.block_id, []).append(f"{src}:{b.block_id}")
+            per_source[src].setdefault(clean_key, rows)
+        prov[src].setdefault(clean_key, []).append(f"{src}:{b.block_id}")
 
 
 def _run_llm_parallel(prompts: List[str], llm_fn: LLMFn, max_workers: int = 8) -> List[str]:

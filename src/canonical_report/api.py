@@ -187,7 +187,6 @@ def api_consistency(
     ),
 ):
     schemas = load_section_schemas(req.schemas_path)
-    field_order = reporting.build_field_order_from_schemas(schemas)
     psf = req.per_source_fields or {}
     psp = _resolve_provenance(req)
 
@@ -199,6 +198,10 @@ def api_consistency(
     common_records = _build_common_field_records(psf)
     consistency_common = check_consistency(common_records, tolerance=req.tolerance, priority=req.priority)
     consistency = _merge_consistency(consistency_main, consistency_mapped, consistency_common)
+    pref_order_diffs = _order_keys_by_field_order(_all_field_keys(psf), schemas)
+    consistency = _sort_diffs(consistency, pref_order_diffs)
+    pref_order_mapping = _order_keys_by_field_order(mapping_filtered.keys(), schemas)
+    mapping_filtered = _order_dict_by_pref(mapping_filtered, pref_order_mapping)
     return {
         "mapping": mapping_filtered,
         "consistency": consistency.model_dump(),
@@ -233,7 +236,6 @@ def api_canonical(
     ),
 ):
     schemas = load_section_schemas(req.schemas_path)
-    field_order = reporting.build_field_order_from_schemas(schemas)
     psf = req.per_source_fields or {}
     psp = _resolve_provenance(req)
 
@@ -257,6 +259,13 @@ def api_canonical(
 
     canonical = merge_canonical(merged_records, provenance_map=merged_prov, tolerance=req.tolerance, priority=req.priority)
     field_tags = _llm_tag_fields(canonical.fields, gpt_json)
+    pref_order_diffs = _order_keys_by_field_order(canonical.fields.keys(), schemas)
+    consistency = _sort_diffs(consistency, pref_order_diffs)
+    pref_order_mapping = _order_keys_by_field_order(
+        list(canonical.fields.keys()) + list(mapping_filtered.keys()), schemas
+    )
+    mapping_filtered = _order_dict_by_pref(mapping_filtered, pref_order_mapping)
+    field_tags = _order_dict_by_pref(field_tags, pref_order_mapping)
 
     pdf_path = None
     pdf_error = None
@@ -268,7 +277,7 @@ def api_canonical(
 
         stamp = datetime.now().strftime("%Y%m%d_%H%M%S")
         pdf_path = outputs_dir / f"report_{stamp}_{uuid.uuid4().hex[:8]}.pdf"
-        reporting.render_pdf_report(consistency, canonical, str(pdf_path), field_tags, field_order=field_order)
+        reporting.render_pdf_report(consistency, canonical, str(pdf_path), field_tags)
 
         s3_uri, upload_err = _upload_pdf_to_s3(str(pdf_path), stamp)
         if upload_err:
@@ -285,12 +294,14 @@ def api_canonical(
 
     canonical_payload = canonical.model_dump()
     canonical_payload.pop("provenance", None)  # remove block-level provenance from canonical payload
+    pref_order = _preferred_field_order(canonical_payload.get("fields", {}), schemas)
+    canonical_payload["fields"] = _ordered_dict(canonical_payload.get("fields", {}), pref_order)
 
     return {
         "mapping": mapping_filtered,
         "consistency": consistency.model_dump(),
         "canonical": canonical_payload,
-        "provenance": _field_source_index(psf),
+        "provenance": req.field_source_provenance or _field_source_index(psf),
         "field_tags": field_tags,
         "pdf_report": s3_uri or (str(pdf_path) if pdf_path else None),
         "pdf_error": pdf_error,
@@ -506,19 +517,30 @@ def _identity_mapping(per_source_fields: dict) -> dict:
 def _resolve_provenance(req: ConsistencyRequest) -> dict:
     """
     Prefer field_source_provenance (field -> [sources...]) and expand to per_source_provenance.
-    Fallback to per_source_provenance if provided; else empty dict.
+    Handles sheet-qualified entries like 'file.xlsx:sheet_foo' by keeping the file as source id and full ref as provenance.
     """
     if req.field_source_provenance:
         per_source = {}
         for field, sources in req.field_source_provenance.items():
-            for src in sources or []:
-                per_source.setdefault(src, {}).setdefault(field, []).append(src)
+            for src_entry in sources or []:
+                if ":" in src_entry:
+                    src, ref = src_entry.split(":", 1)
+                    ref_str = f"{src}:{ref}"
+                else:
+                    src, ref_str = src_entry, src_entry
+                per_source.setdefault(src, {}).setdefault(field, []).append(ref_str)
         return per_source
     return {}
 
 
 def _compute_mapping(psf: dict, schemas: dict):
     mapping_full = map_fields_with_llm(psf, schemas, gpt_json)
+    # normalize alias separators (spaces -> dots)
+    for k, aliases in list(mapping_full.items()):
+        normalized = []
+        for alias in aliases:
+            normalized.append(alias.replace(" ", "."))
+        mapping_full[k] = normalized
     identity_mapping = _identity_mapping(psf)
     if identity_mapping:
         for k, v in identity_mapping.items():
@@ -560,13 +582,114 @@ def _upload_pdf_to_s3(local_path: str, stamp: str) -> tuple[Optional[str], Optio
 def _field_source_index(per_source_fields: dict) -> dict:
     """
     Build a field-> [sources...] index using only top-level fields.
-    For xlsx, strip sheet_ prefix from the key but keep sheet info in the source entry.
+    For xlsx-derived fields, include sheet info (use original key) so the sheet is visible in the provenance.
     """
     field_sources = {}
     for src, fields in (per_source_fields or {}).items():
         for field in fields.keys():
-            is_sheet = src.lower().endswith(".xlsx") and field.startswith("sheet_")
-            name = field[6:] if field.startswith("sheet_") else field
-            source_entry = f"{src}:{field}" if is_sheet else src
-            field_sources.setdefault(name, set()).add(source_entry)
+            # if xlsx source and original field looked like a sheet, append field name
+            if src.lower().endswith(".xlsx"):
+                entry = f"{src}:sheet_{field}"
+            else:
+                entry = src
+            field_sources.setdefault(field, set()).add(entry)
     return {k: sorted(v) for k, v in field_sources.items()}
+
+
+def _ordered_dict(data: dict, order: list[str]) -> dict:
+    """
+    Return a new dict with keys ordered by `order`, then remaining keys sorted.
+    """
+    ordered = {}
+    seen = set()
+    for k in order or []:
+        if k in data and k not in seen:
+            ordered[k] = data[k]
+            seen.add(k)
+    for k in sorted(data.keys()):
+        if k not in seen:
+            ordered[k] = data[k]
+    return ordered
+
+
+def _preferred_field_order(canonical_fields: dict, schemas: dict) -> list[str]:
+    """
+    Build preferred order for canonical.fields:
+    - Follow sections.yaml key order (section keys first, then their field keys).
+    - If a key is not present but contains a section name (e.g., 원료규격서목록 vs 원료규격서),
+      place that key in the section's slot.
+    - Append any remaining canonical keys sorted.
+    """
+    schema_keys = list(schemas.keys()) if schemas else []
+    child_keys = []
+    for sec in (schemas or {}).values():
+        child_keys.extend(list(sec.get("fields", {}).keys()))
+    order_candidates = schema_keys + child_keys
+    fields = set(canonical_fields.keys())
+    used = set()
+    ordered = []
+    for sk in order_candidates:
+        candidate = None
+        if sk in fields:
+            candidate = sk
+        else:
+            matches = [k for k in fields if sk in k]
+            if matches:
+                candidate = sorted(matches, key=len)[0]
+        if candidate and candidate not in used:
+            ordered.append(candidate)
+            used.add(candidate)
+    for k in sorted(fields):
+        if k not in used:
+            ordered.append(k)
+            used.add(k)
+    return ordered
+
+
+def _order_keys_by_field_order(keys: Iterable[str], schemas: dict) -> list[str]:
+    """Order keys using the flat field order from schemas, then remaining sorted."""
+    from . import reporting
+
+    if schemas:
+        section_order = list(schemas.keys())
+        field_order = reporting.build_field_order_from_schemas(schemas)
+        base_order = section_order + field_order
+    else:
+        base_order = []
+    seen = set()
+    ordered = []
+    for k in base_order:
+        if k in keys and k not in seen:
+            ordered.append(k)
+            seen.add(k)
+    for k in sorted(keys):
+        if k not in seen:
+            ordered.append(k)
+            seen.add(k)
+    return ordered
+
+
+def _order_dict_by_pref(data: dict, pref: list[str]) -> dict:
+    """
+    Order a dict by preferred keys, then remaining sorted.
+    """
+    return _ordered_dict(data, pref)
+
+
+def _all_field_keys(per_source_fields: dict) -> set:
+    """Collect all top-level field keys across sources."""
+    keys = set()
+    for fields in (per_source_fields or {}).values():
+        keys.update(fields.keys())
+    return keys
+
+
+def _sort_diffs(consistency_obj, preferred_order: list[str]):
+    if not preferred_order or not getattr(consistency_obj, "diffs", None):
+        return consistency_obj
+    order_map = {f: i for i, f in enumerate(preferred_order)}
+    consistency_obj.diffs = sorted(
+        consistency_obj.diffs,
+        key=lambda d: (order_map.get(d.field, len(order_map)), d.field),
+    )
+    return consistency_obj
