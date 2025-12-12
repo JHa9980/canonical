@@ -229,6 +229,46 @@ def ingest_txt(path: str, source_id: str) -> List[RawBlock]:
     return blocks
 
 
+def ingest_csv(path: str, source_id: str) -> List[RawBlock]:
+    import csv
+    
+    # Generate cleaner block_id from filename
+    # 1. Remove UUID prefix or Numeric prefix (timestamp) if present
+    # Matches standard UUIDs (32-36 chars) OR pure number sequences followed by underscore
+    clean_name = re.sub(r'^([a-fA-F0-9\-]{32,36}|\d+)_', '', source_id)
+    # 2. Remove extension
+    clean_name = os.path.splitext(clean_name)[0]
+    # 3. Use as block_id (fallback to "csv_content" if empty)
+    block_id = clean_name if clean_name else "csv_content"
+
+    blocks: List[RawBlock] = []
+    rows = []
+    try:
+        with open(path, "r", encoding="utf-8-sig") as fh:  # utf-8-sig to handle BOM
+            reader = csv.reader(fh)
+            for row in reader:
+                rows.append([cell.strip() if cell else None for cell in row])
+    except UnicodeDecodeError:
+         # Fallback to cp949 for Korean legacy files if utf-8 fails
+        with open(path, "r", encoding="cp949") as fh:
+            reader = csv.reader(fh)
+            for row in reader:
+                rows.append([cell.strip() if cell else None for cell in row])
+
+    if rows:
+        blocks.append(
+            RawBlock(
+                source_id=source_id,
+                file_type="csv",
+                block_id=block_id,
+                block_type="table",
+                rows=rows,
+                location=Location(note="csv_full_table"),
+            )
+        )
+    return blocks
+
+
 def ingest_documents(paths: Iterable[str]) -> List[RawBlock]:
     """Dispatch ingestion based on file extension."""
     all_blocks: List[RawBlock] = []
@@ -248,6 +288,8 @@ def ingest_documents(paths: Iterable[str]) -> List[RawBlock]:
             all_blocks.extend(ingest_pdf(path, source_id))
         elif ext in (".txt",):
             all_blocks.extend(ingest_txt(path, source_id))
+        elif ext in (".csv",):
+            all_blocks.extend(ingest_csv(path, source_id))
         else:
             raise ValueError(f"Unsupported file type: {path}")
     return all_blocks

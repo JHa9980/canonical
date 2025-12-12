@@ -1,6 +1,6 @@
 # Canonical Report Pipeline
 
-**Canonical Report Pipeline**은 다양한 포맷(PPTX, XLSX, DOCX, PDF, TXT)의 문서에 흩어져 있는 제품 정보를 취합하여, **단일 정본(Canonical Record)**을 생성하고 데이터 간의 **정합성(Consistency)**을 검증하는 AI 기반 시스템입니다.
+**Canonical Report Pipeline**은 다양한 포맷(PPTX, XLSX, DOCX, PDF, TXT, CSV)의 문서에 흩어져 있는 제품 정보를 취합하여, **단일 정본(Canonical Record)**을 생성하고 데이터 간의 **정합성(Consistency)**을 검증하는 AI 기반 시스템입니다.
 
 LLM은 맥락 파악이 필요한 "추출(Extraction)"과 "매핑(Mapping)"에 활용되며, 데이터의 비교, 병합, 보고서 생성과 같은 결정적 로직은 Python 코드로 엄격하게 제어하여 환각(Hallucination)을 최소화합니다.
 

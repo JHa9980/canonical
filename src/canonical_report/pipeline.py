@@ -109,7 +109,7 @@ def _merge_xlsx_tables(raw_blocks: List[RawBlock], per_source: Dict[str, Dict[st
     for b in raw_blocks:
         if b.block_type != "table":
             continue
-        if b.file_type not in ("xlsx", "docx", "pptx", "pdf"):
+        if b.file_type not in ("xlsx", "docx", "pptx", "pdf", "csv"):
             continue
         src = b.source_id
         per_source.setdefault(src, {})

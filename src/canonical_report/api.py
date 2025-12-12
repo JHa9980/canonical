@@ -131,7 +131,7 @@ canonical_example_response = {
     },
 )
 def api_extract(
-    files: List[UploadFile] = File(..., description="Upload PPTX/XLSX/DOCX/PDF/TXT files"),
+    files: List[UploadFile] = File(..., description="Upload PPTX/XLSX/DOCX/PDF/TXT/CSV files"),
     schemas_path: str = Form("configs/sections.yaml"),
 ):
     temp_dir = Path(__file__).resolve().parent.parent.parent / "outputs" / "uploads"
