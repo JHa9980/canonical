@@ -22,6 +22,7 @@ from .pipeline import (
 )
 from .structuring import load_section_schemas
 from . import reporting
+from . import consistency
 
 load_dotenv()
 client = OpenAI(api_key=os.getenv("OPENAI_API_KEY"))
@@ -192,12 +193,7 @@ def api_consistency(
 
     mapping_filtered, mapping_full = _compute_mapping(psf, schemas)
     mapped_fields, mapped_prov = apply_field_mapping(psf, psp, mapping_full)
-    consistency_main = check_consistency(mapped_fields, tolerance=req.tolerance, priority=req.priority)
-    mapping_records = _build_mapping_records(psf, mapping_filtered)
-    consistency_mapped = check_consistency(mapping_records, tolerance=req.tolerance, priority=req.priority)
-    common_records = _build_common_field_records(psf)
-    consistency_common = check_consistency(common_records, tolerance=req.tolerance, priority=req.priority)
-    consistency = _merge_consistency(consistency_main, consistency_mapped, consistency_common)
+    consistency = check_consistency(mapped_fields, tolerance=req.tolerance, priority=req.priority)
     pref_order_diffs = _order_keys_by_field_order(_all_field_keys(psf), schemas)
     consistency = _sort_diffs(consistency, pref_order_diffs)
     pref_order_mapping = _order_keys_by_field_order(mapping_filtered.keys(), schemas)
@@ -241,20 +237,13 @@ def api_canonical(
 
     mapping_filtered, mapping_full = _compute_mapping(psf, schemas)
     mapped_fields, mapped_prov = apply_field_mapping(psf, psp, mapping_full)
-    consistency_main = check_consistency(mapped_fields, tolerance=req.tolerance, priority=req.priority)
-    mapping_records = _build_mapping_records(psf, mapping_filtered)
-    consistency_mapped = check_consistency(mapping_records, tolerance=req.tolerance, priority=req.priority)
-    common_records = _build_common_field_records(psf)
-    consistency_common = check_consistency(common_records, tolerance=req.tolerance, priority=req.priority)
-    consistency = _merge_consistency(consistency_main, consistency_mapped, consistency_common)
+    consistency = check_consistency(mapped_fields, tolerance=req.tolerance, priority=req.priority)
 
     merged_records, merged_prov = _merge_records_with_prov(
         psf,
         psp,
         mapped_fields,
         mapped_prov,
-        mapping_records,
-        common_records,
     )
 
     canonical = merge_canonical(merged_records, provenance_map=merged_prov, tolerance=req.tolerance, priority=req.priority)
@@ -312,42 +301,11 @@ def api_canonical(
     }
 
 
-def _build_mapping_records(per_source_fields: dict, mapping: dict) -> dict:
-    records = {}
-    for canonical, aliases in mapping.items():
-        for alias in aliases:
-            if "." not in alias:
-                continue
-            src, fld = alias.split(".", 1)
-            if src not in per_source_fields:
-                continue
-            if fld not in per_source_fields[src]:
-                continue
-            records.setdefault(src, {})[canonical] = per_source_fields[src][fld]
-    return records
-
-
-def _build_common_field_records(per_source_fields: dict) -> dict:
-    field_sources = {}
-    for src, fields in per_source_fields.items():
-        for f in fields.keys():
-            field_sources.setdefault(f, set()).add(src)
-    commons = {f for f, srcs in field_sources.items() if len(srcs) >= 2}
-    records = {}
-    for src, fields in per_source_fields.items():
-        for f in commons:
-            if f in fields:
-                records.setdefault(src, {})[f] = fields[f]
-    return records
-
-
 def _merge_records_with_prov(
     psf: dict,
     psp: dict,
     mapped_fields: dict,
     mapped_prov: dict,
-    mapping_records: dict,
-    common_records: dict,
 ) -> tuple[dict, dict]:
     merged = {}
     merged_prov = {src: {k: v[:] for k, v in prov.items()} for src, prov in psp.items()}
@@ -360,52 +318,11 @@ def _merge_records_with_prov(
         if src in mapped_prov:
             merged_prov.setdefault(src, {}).update(mapped_prov[src])
 
-    for src, fields in mapping_records.items():
-        for k, v in fields.items():
-            merged.setdefault(src, {}).setdefault(k, v)
-
-    for src, fields in common_records.items():
-        for k, v in fields.items():
-            merged.setdefault(src, {}).setdefault(k, v)
-
     return merged, merged_prov
 
 
-def _merge_consistency(*results):
-    by_field = {}
-    for res in results:
-        for d in res.diffs:
-            if d.field not in by_field:
-                by_field[d.field] = d
-            else:
-                cur = by_field[d.field]
-                if isinstance(cur.values, dict) and isinstance(d.values, dict):
-                    merged_vals = cur.values.copy()
-                    merged_vals.update({k: v for k, v in d.values.items()})
-                    cur.values = merged_vals
-                    if cur.suggested_value is None and d.suggested_value is not None:
-                        cur.suggested_value = d.suggested_value
-                else:
-                    cur_sources = len(cur.values) if isinstance(cur.values, dict) else 0
-                    new_sources = len(d.values) if isinstance(d.values, dict) else 0
-                    if new_sources > cur_sources:
-                        by_field[d.field] = d
-    merged_diffs = list(by_field.values())
-    status = "CONSISTENT" if not merged_diffs else "INCONSISTENT"
-    from .models import ConsistencyResult
-
-    return ConsistencyResult(status=status, diffs=merged_diffs)
-
-
 def _llm_tag_fields(fields: dict, llm_fn) -> dict:
-    def _effective(v):
-        if v is None:
-            return False
-        if isinstance(v, (list, dict)) and len(v) == 0:
-            return False
-        return True
-
-    fields = {k: v for k, v in fields.items() if _effective(v)}
+    fields = {k: v for k, v in fields.items() if consistency.is_effective_value(v)}
     if not fields:
         return {}
     allowed_tags = ["일반 정보", "영양·단위", "알레르겐", "첨가물·코드", "표기·기한", "원산지·공장"]
@@ -652,8 +569,6 @@ def _preferred_field_order(canonical_fields: dict, schemas: dict) -> list[str]:
 
 def _order_keys_by_field_order(keys: Iterable[str], schemas: dict) -> list[str]:
     """Order keys using the flat field order from schemas, then remaining sorted."""
-    from . import reporting
-
     if schemas:
         section_order = list(schemas.keys())
         field_order = reporting.build_field_order_from_schemas(schemas)

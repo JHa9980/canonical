@@ -13,20 +13,6 @@ from .models import CanonicalRecord, ConsistencyResult, RawBlock, SectionPayload
 LLMFn = Callable[[str], str]
 
 
-def _is_effective_value(value) -> bool:
-    if value is None:
-        return False
-    if isinstance(value, list):
-        if not value:
-            return False
-        return any(_is_effective_value(v) for v in value)
-    if isinstance(value, dict):
-        if not value:
-            return False
-        return any(_is_effective_value(v) for v in value.values())
-    return True
-
-
 def _extract_json_blocks(raw_blocks: List[RawBlock]):
     """
     If text contains JSON, merge it into per-source fields (prefer full-page text when available).
@@ -192,76 +178,6 @@ def _run_llm_parallel(prompts: List[str], llm_fn: LLMFn, max_workers: int = 8) -
     return results
 
 
-def _extract_key_value_lines(
-    raw_blocks: List[RawBlock],
-    skip_block_ids: Set[str] | None = None,
-    skip_sources: Set[str] | None = None,
-):
-    """
-    Extract simple key/value pairs from text blocks (e.g., 'Name: Value', 'Key\tValue').
-    """
-    per_source: Dict[str, Dict[str, object]] = {}
-    prov: Dict[str, Dict[str, List[str]]] = {}
-    patterns = [
-        re.compile(r"^\s*([^:\-\t]{1,80}?)\s*[:\-\u2013]\s*(.+)$"),
-        re.compile(r"^\s*([^\t]{1,80}?)\t+(.+)$"),
-    ]
-    for b in raw_blocks:
-        if b.block_type != "text":
-            continue
-        if skip_block_ids and b.block_id in skip_block_ids:
-            continue
-        if skip_sources and b.source_id in skip_sources:
-            continue
-        src = b.source_id
-        for line in (b.text or "").splitlines():
-            text = line.strip()
-            if not text:
-                continue
-            if text.startswith(("{", "[", "}", "]")):
-                continue
-            if re.match(r'^\s*"[^\"]+"\s*[:\[]', text):
-                continue
-            matched = None
-            for pat in patterns:
-                m = pat.match(text)
-                if m:
-                    matched = m
-                    break
-            if not matched:
-                continue
-            key = matched.group(1).strip()
-            value = matched.group(2).strip()
-            if not key or not value:
-                continue
-            per_source.setdefault(src, {})
-            prov.setdefault(src, {})
-            if not _is_effective_value(per_source[src].get(key)):
-                per_source[src][key] = value
-            prov[src].setdefault(key, []).append(f"{src}:{b.block_id}")
-    return per_source, prov
-
-
-def _merge_field_maps(
-    base_fields: Dict[str, Dict[str, object]],
-    base_prov: Dict[str, Dict[str, List[str]]],
-    extra_fields: Dict[str, Dict[str, object]],
-    extra_prov: Dict[str, Dict[str, List[str]]],
-):
-    """
-    Merge extra_fields into base_fields without overriding effective existing values.
-    """
-    for src, fields in extra_fields.items():
-        rec = base_fields.setdefault(src, {})
-        prov = base_prov.setdefault(src, {})
-        for key, val in fields.items():
-            if not _is_effective_value(val):
-                continue
-            if not _is_effective_value(rec.get(key)):
-                rec[key] = val
-            prov.setdefault(key, []).extend(extra_prov.get(src, {}).get(key, []) or [])
-
-
 def _dedup_provenance(per_source_prov: Dict[str, Dict[str, List[str]]]):
     for src, provs in per_source_prov.items():
         for k, lst in provs.items():
@@ -367,10 +283,6 @@ def extract_per_file(
     json_fields, json_prov, json_consumed = _extract_json_blocks(raw_blocks)
     _merge_xlsx_tables(raw_blocks, json_fields, json_prov)
     json_sources = set(json_fields.keys())
-    kv_fields, kv_prov = _extract_key_value_lines(
-        raw_blocks, skip_block_ids=json_consumed, skip_sources=json_sources
-    )
-    _merge_field_maps(json_fields, json_prov, kv_fields, kv_prov)
     _propagate_nested_provenance(json_fields, json_prov)
     _dedup_provenance(json_prov)
 
@@ -436,15 +348,15 @@ def extract_per_file(
                     continue
                 value = filtered
             existing = rec.get(field)
-            if _is_effective_value(value):
-                if not _is_effective_value(existing):
+            if consistency.is_effective_value(value):
+                if not consistency.is_effective_value(existing):
                     rec[field] = value
                 prov_map.setdefault(field, []).extend(
                     [f"{source}:{bid}" for bid in (payload.provenance or [])]
                 )
             else:
                 # 비효율 값은 무시 (이미 값이 없을 때만 참고)
-                if field not in rec and _is_effective_value(value):
+                if field not in rec and consistency.is_effective_value(value):
                     rec[field] = value
 
     _propagate_nested_provenance(per_source, per_source_prov)

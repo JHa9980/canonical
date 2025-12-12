@@ -23,18 +23,18 @@ def _hashable(value):
     return value
 
 
-def _is_effective_value(value) -> bool:
+def is_effective_value(value) -> bool:
     """Return False for None/empty or structures that only contain None."""
     if value is None:
         return False
     if isinstance(value, list):
         if not value:
             return False
-        return any(_is_effective_value(v) for v in value)
+        return any(is_effective_value(v) for v in value)
     if isinstance(value, dict):
         if not value:
             return False
-        return any(_is_effective_value(v) for v in value.values())
+        return any(is_effective_value(v) for v in value.values())
     return True
 
 
@@ -52,7 +52,7 @@ def compare_records(
 
     for field in sorted(fields):
         per_source = {source: rec.get(field) for source, rec in records.items()}
-        values = [v for v in per_source.values() if _is_effective_value(v)]
+        values = [v for v in per_source.values() if is_effective_value(v)]
         if len(values) < 2:
             continue
 
@@ -131,19 +131,6 @@ def _resolve_suggested_value(per_source: Dict[str, object], priority: List[str])
         # pick the hash with max count; retain original value
         hv, (orig, _) = max(counts.items(), key=lambda item: item[1][1])
         return orig
-    return None
-
-
-def _resolve_numeric_value(per_source_numeric: Dict[str, float], priority: List[str]):
-    for src in priority:
-        if src in per_source_numeric:
-            return per_source_numeric[src]
-    if per_source_numeric:
-        # 다수결 (동일 값이 가장 많은 수)
-        counts: Dict[float, int] = {}
-        for v in per_source_numeric.values():
-            counts[v] = counts.get(v, 0) + 1
-        return max(counts.items(), key=lambda x: x[1])[0]
     return None
 
 
@@ -235,7 +222,7 @@ def _diff_only(per_source: Dict[str, object]) -> Dict[str, object]:
     """
     Keep only differing parts (sub-keys or differing rows) to reduce noise in diff output.
     """
-    eff = {s: v for s, v in per_source.items() if _is_effective_value(v)}
+    eff = {s: v for s, v in per_source.items() if is_effective_value(v)}
     vals = list(eff.values())
     if not vals:
         return eff
