@@ -322,7 +322,16 @@ def _merge_records_with_prov(
 
 
 def _llm_tag_fields(fields: dict, llm_fn) -> dict:
-    fields = {k: v for k, v in fields.items() if consistency.is_effective_value(v)}
+    # Filter out only truly empty structures (None, [], {}).
+    # Keep dicts with keys even if values are None, so they can be tagged.
+    def _is_taggable(v):
+        if v is None:
+            return False
+        if isinstance(v, (list, dict)) and not v:
+            return False
+        return True
+
+    fields = {k: v for k, v in fields.items() if _is_taggable(v)}
     if not fields:
         return {}
     allowed_tags = ["일반 정보", "영양·단위", "알레르겐", "첨가물·코드", "표기·기한", "원산지·공장"]
@@ -333,10 +342,19 @@ def _llm_tag_fields(fields: dict, llm_fn) -> dict:
 
     if simple_fields:
         prompt = (
-            "You are tagging food label fields for compliance. "
-            f"Allowed tags (only use these): {', '.join(allowed_tags)}. "
-            "For each field, return an array of tags from the allowed list. "
-            "Respond strictly as JSON object: {field: [tags...]}. "
+            "You are an expert in food labeling regulations. Assign compliance tags to the following fields based on their names and values.\n\n"
+            "Allowed Tags & Definitions:\n"
+            "- '일반 정보': Product name, brand, certification, lot number, basic attributes.\n"
+            "- '영양·단위': Nutrition facts (energy, fat, sugar), pH, Brix, volume/weight units.\n"
+            "- '알레르겐': Allergen warnings (milk, soy, wheat, etc.).\n"
+            "- '첨가물·코드': Ingredients, additives, raw material codes, specifications.\n"
+            "- '표기·기한': Expiry dates, manufacturing dates, shelf life, label markings.\n"
+            "- '원산지·공장': Country of origin, manufacturer, factory location.\n\n"
+            "Instructions:\n"
+            "1. Analyze the semantic meaning of the field name and value.\n"
+            "2. Select the most appropriate tag(s) from the list above.\n"
+            "3. Return strictly a JSON object: {field: [tags...]}.\n"
+            "4. Even if the value is null or empty, infer the tag from the field name.\n"
             "Fields:\n"
             f"{json.dumps(simple_fields, ensure_ascii=False, indent=2)}"
         )
@@ -353,10 +371,19 @@ def _llm_tag_fields(fields: dict, llm_fn) -> dict:
 
     for field, rows in row_fields.items():
         prompt = (
-            "You are tagging ingredient/spec rows for compliance. "
-            f"Allowed tags (only use these): {', '.join(allowed_tags)}. "
-            "For each row, return an array of tags from the allowed list. "
-            "Respond strictly as JSON object: {identifier: [tags...]}. "
+            "You are an expert in food labeling. Assign compliance tags to the following rows (representing ingredients, specs, or analysis results).\n\n"
+            "Allowed Tags & Definitions:\n"
+            "- '일반 정보': Product name, brand, basic info.\n"
+            "- '영양·단위': Nutrition facts, pH, Brix, chemical analysis.\n"
+            "- '알레르겐': Allergen info.\n"
+            "- '첨가물·코드': Ingredients, additives, raw material IDs.\n"
+            "- '표기·기한': Dates, markings.\n"
+            "- '원산지·공장': Origin, manufacturer.\n\n"
+            "Instructions:\n"
+            "1. Identify the row by its key/ID.\n"
+            "2. Assign tags based on the row content.\n"
+            "3. Return strictly a JSON object: {identifier: [tags...]}.\n"
+            "4. Even if the row content is minimal, infer tags from available keys/IDs.\n"
             "Rows:\n"
             f"{json.dumps(rows, ensure_ascii=False, indent=2)}"
         )
@@ -391,17 +418,17 @@ def _llm_tag_fields(fields: dict, llm_fn) -> dict:
 def _heuristic_tags(field: str, value, allowed_tags: list) -> list:
     name = field.lower()
     tags = []
-    if any(t in name for t in ["제품", "batch", "lot", "code"]):
+    if any(t in name for t in ["제품", "batch", "lot", "code", "brand", "name", "id", "정보"]):
         tags.append("일반 정보")
-    if any(t in name for t in ["kcal", "kj", "nutri", "brix", "ph", "sugar", "fat", "carb", "protein", "나트륨", "에너지"]):
+    if any(t in name for t in ["kcal", "kj", "nutri", "brix", "ph", "sugar", "fat", "carb", "protein", "나트륨", "에너지", "영양", "열량", "탄수화물", "지방", "단백질", "분석", "analysis", "시험", "test", "weight", "volume", "중량", "용량"]):
         tags.append("영양·단위")
-    if "allergen" in name or "알레르" in name:
+    if any(t in name for t in ["allergen", "알레르", "allergy"]):
         tags.append("알레르겐")
-    if any(t in name for t in ["ingredient", "additive", "규격", "배합"]):
+    if any(t in name for t in ["ingredient", "additive", "규격", "배합", "raw", "material", "원료", "성분"]):
         tags.append("첨가물·코드")
-    if any(t in name for t in ["기한", "표기", "expiry", "shelf", "유통"]):
+    if any(t in name for t in ["기한", "표기", "expiry", "shelf", "유통", "date", "날짜", "일자", "label"]):
         tags.append("표기·기한")
-    if any(t in name for t in ["원산지", "origin", "공장", "manufacturer"]):
+    if any(t in name for t in ["원산지", "origin", "공장", "manufacturer", "country", "place", "국가", "장소"]):
         tags.append("원산지·공장")
     return [t for i, t in enumerate(tags) if t in allowed_tags and t not in tags[:i]]
 
